@@ -405,7 +405,9 @@ closing: Promise<void> | undefined;
       this.pending.add(operation)
       const outcome = await operation
       if (!outcome.ok) return outcome
-      try{this.assertCurrent(caller,access,lease.value,originalStamp,false)}catch(error){return this.taskFailure(error)}
+      try{this.assertCurrent(caller,access,lease.value,originalStamp,false)}catch(error){
+        return op.kind==='act'?failure('unknown_outcome','The page answered after the task or binding changed. Check the result before another write.'):this.taskFailure(error)
+      }
       if (op.view === 'bjrsj_import') {
         const processing=this.importObservation(caller,lease.value,outcome.value)
         this.pending.add(processing)
@@ -424,7 +426,9 @@ closing: Promise<void> | undefined;
           if(judged.verdict==='entry_reached'&&!this.tasks.openTask(access).blocked){const proofRef=await this.tasks.proof(access,{schemaVersion:1,kind:'navigation',run:access.run,pageRef});await this.tasks.relate(access,proofRef,pageRef,'observed_on');const verified=await this.tasks.verdict(access,judged,proofRef);redacted.navigation=verified===judged.verdict?judged:{verdict:'unverified',reason:'task-evidence-unverified'}}
         }catch(error){return success({...redacted,recording:'failed',writeBlocked:true})}
       }
-      try{this.assertCurrent(caller,access,lease.value,originalStamp,false)}catch(error){return this.taskFailure(error)}
+      try{this.assertCurrent(caller,access,lease.value,originalStamp,false)}catch(error){
+        return op.kind==='act'?failure('unknown_outcome','The page answered after the task or binding changed. Check the result before another write.'):this.taskFailure(error)
+      }
       return success(redacted)
     } finally {
       clearTimeout(timer)

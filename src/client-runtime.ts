@@ -50,6 +50,16 @@ export interface BrowserRuntime {
   file(sessionId:string,operation:'prepare'|'confirm',fields?:Record<string,unknown>):Promise<PanelReply>
 }
 
+function untilAborted<T>(work:Promise<T>,signal?:AbortSignal):Promise<T> {
+  if(!signal)return work
+  return new Promise((resolve,reject)=>{
+    const abort=()=>reject(signal.reason)
+    signal.addEventListener('abort',abort,{once:true})
+    if(signal.aborted)abort()
+    work.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort))
+  })
+}
+
 /** No timers, network requests or DOM changes occur until the owning plugin starts it. */
 export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRuntime {
   const core=options.core??CORE,pageCode=options.pageCode??PAGE_CODE,now=options.now??(()=>performance.now())
@@ -84,7 +94,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   }
   const wire=async(route:string,body:Record<string,unknown>,signal?:AbortSignal):Promise<PanelReply>=>{
     const envelope={protocolVersion:PROTOCOL_VERSION,...body}
-    if(options.transport)return decodePanelReply(await options.transport(route,envelope))
+    if(options.transport)return decodePanelReply(await untilAborted(options.transport(route,envelope),signal))
     const response=await fetch(route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(envelope),credentials:'same-origin',signal})
     try{return decodePanelReply(await response.json())}catch{return runtimeError('protocol_violation',`Host answered ${String(response.status)} without valid JSON`)}
   }
@@ -165,7 +175,8 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   }
   const execute=async(row:RuntimeSession,command:PanelCommand,batchReceivedAt:number,life:number)=>{
     const binding=row.bound
-    if(!binding||isStopped(row,command.task))return {outcome:'failed',error:{code:'page_unavailable',message:'this Session has no current page binding'}}
+    if(isStopped(row,command.task))return {outcome:'failed',error:{code:'stopped_locally',message:'Dispatch is paused for this run. Retry stopping the task or hand it off.'}}
+    if(!binding)return {outcome:'failed',error:{code:'page_unavailable',message:'this Session has no current page binding'}}
     const rejected=refuseCommand(command,binding,row.generation)
     if(rejected)return rejected
     binding.expectedSequence+=1
@@ -227,7 +238,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
         const reply=await wire(ROUTES.poll,{...identityEnvelope(row),pages:row.view.pages},row.controller.signal)
         if(!current(row,life,generation))return
         if(!reply.ok||reply.value.protocolVersion!==PROTOCOL_VERSION){
-          row.lostConnection=true;clearBinding(row);publish(row,{connected:false,liveAgent:false,error:reply.error??{code:'protocol_violation',message:'reload the matching Host and Client'}});return
+          row.lostConnection=!!reply.ok||reply.error.code==='connection_stale';clearBinding(row);publish(row,{connected:false,liveAgent:false,error:reply.error??{code:'protocol_violation',message:'reload the matching Host and Client'}});return
         }
         const task=mutationVersion===row.mutationVersion
           ? isTaskSummary(reply.value.task)&&reply.value.task.task.ownerSessionId===row.view.sessionId?reply.value.task:undefined
@@ -305,16 +316,23 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     }
     if(!running)return runtimeError('connection_stale','Browser Flow is not enabled')
     // A stop acts locally before waiting for network or an in-flight page attempt.
-    if(!row.view.connected)await ensureSession(sessionId)
-    if(!running||lifecycle!==life||!row.view.connected)return runtimeError('connection_stale','the Host connection is unavailable')
+    const deadline=AbortSignal.any([row.controller.signal,AbortSignal.timeout(15_000)])
     const generation=row.generation
     if(mutationVersion!==row.mutationVersion)return runtimeError('connection_stale','a newer task operation superseded this request')
     try{
-      const reply=await wire(route,{...identityEnvelope(row),...(route===ROUTES.task?{taskOperation:operation}:{fileOperation:operation}),...fields})
+      const body={...identityEnvelope(row),...(route===ROUTES.task?{taskOperation:operation}:{fileOperation:operation}),...fields}
+      let reply=await wire(route,body,deadline)
+      if(!reply.ok&&reply.error.code==='connection_stale'&&!row.view.connected&&current(row,life,generation)){
+        const registered=await wire(ROUTES.hello,{kind:'hello',...identityEnvelope(row),panel:{instanceId:row.instanceId,pages:[]}},deadline)
+        if(!registered.ok)return registered
+        row.announced=true
+        if(!current(row,life,generation)||mutationVersion!==row.mutationVersion)return runtimeError('connection_stale','the task connection changed')
+        reply=await wire(route,body,deadline)
+      }
       if(!current(row,life,generation))return runtimeError('connection_stale','the Session connection changed during this operation')
       if(!reply.ok&&revisionPause&&mutationVersion===row.mutationVersion
           &&['invalid_request','task_busy','awaiting_user','task_write_blocked','task_read_only','task_scope_mismatch'].includes(reply.error.code)){
-        const confirmed=await wire(ROUTES.task,{...identityEnvelope(row),taskOperation:'open',task:revisionPause})
+        const confirmed=await wire(ROUTES.task,{...identityEnvelope(row),taskOperation:'open',task:revisionPause},deadline)
         if(current(row,life,generation)&&mutationVersion===row.mutationVersion&&confirmed.ok&&isTaskSummary(confirmed.value)
             &&sameRunScope(confirmed.value.task,revisionPause)&&['active','awaiting_user','write_blocked'].includes(confirmed.value.state)){
           row.mutationVersion+=1
@@ -327,7 +345,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
         const changedScope=!!row.view.task&&!sameRunScope(row.view.task.task,reply.value.task)
         publish(row,{task:reply.value,...(changedScope?{cleanupError:undefined}:{}),stopped:isStopped(row,reply.value.task)})
       }
-      if(reply.ok&&route===ROUTES.files)await ensureSession(sessionId)
+      if(reply.ok&&route===ROUTES.files)void ensureSession(sessionId)
       return reply
     }catch{return runtimeError('connection_lost','the Host connection is unavailable')}
   }

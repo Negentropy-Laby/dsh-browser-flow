@@ -127,6 +127,7 @@ test('file input creates no page-permission request and adopts the Host automati
   const request=sent.find(row=>row.route===ROUTES.files)!
   assert.equal(request.body.fileOperation,'prepare')
   for(const key of ['lease','partition','documentToken'])assert.equal(key in request.body,false)
+  await runtime.refresh()
   assert.equal(runtime.snapshot('session-1').binding?.controlLeaseId,runtimeBinding.controlLeaseId)
 })
 
@@ -324,4 +325,16 @@ test('an unconfirmed revision stays paused through Session retirement and discov
   visible=true;await runtime.refresh()
   assert.equal(runtime.snapshot('session-1').stopped,true)
   assert.equal(runtime.snapshot('session-1').binding,undefined)
+})
+
+test('cancel reaches the Host while the first discovery is still waiting',async t=>{
+  const guest=runtimeGuest(),entered=runtimeDeferred<void>(),release=runtimeDeferred<void>(),sent:string[]=[]
+  guest.state.before=async()=>{entered.resolve();await release.promise}
+  const runtime=createBrowserRuntime({carrier:{protocolVersion:1},elements:()=>[guest.element],pageCode:runtimePrograms,
+    transport:async route=>{sent.push(route);return route===ROUTES.task?{ok:true,value:{...runtimeTask,state:'cancelled'}}:runtimeReply()}})
+  t.after(()=>{release.resolve();runtime.stop()})
+  runtime.start()
+  await entered.promise
+  assert.equal((await runtime.task('session-1','cancel',{task:TASK})).ok,true)
+  assert.deepEqual(sent,[ROUTES.task])
 })

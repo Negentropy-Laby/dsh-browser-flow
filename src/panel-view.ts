@@ -46,7 +46,7 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
   h('div',{className:'bf-section-heading'},h('h4',null,t('taskTitle')),task?ui.tag(known?.tone??'warning',t(known?.key??'stateUnknown')):ui.tag('neutral',t('stateUnbound'))),
   task?h('div',{'data-browser-flow-task-identity':'',className:'bf-task-goal'},task.goal):h('p',{className:'bf-secondary'},t('taskMissing')),
   !task||m.editing?taskForm:null,
-  task?h('div',{className:'bf-actions'},action('editTask',m.editing?a.cancelEdit:a.edit,m.busy||!editable||!m.connected),h('div',{'data-browser-flow-disclosure':'task'},ui.disclosure({title:t('taskActions'),open:m.moreOpen,onToggle:a.toggleMore,children:h('div',{className:'bf-actions'},action('task-cancel',()=>a.task('cancel'),!m.connected||['cancelled','handed_off','completed'].includes(task.state)),action('task-finish',()=>a.task('finish'),!m.connected||['cancelled','handed_off','completed'].includes(task.state)))}))):null)
+  task?h('div',{className:'bf-actions'},action('editTask',m.editing?a.cancelEdit:a.edit,m.busy||!editable||!m.connected),h('div',{'data-browser-flow-disclosure':'task'},ui.disclosure({title:t('taskActions'),open:m.moreOpen,onToggle:a.toggleMore,children:h('div',{className:'bf-actions'},action('task-cancel',()=>a.task('cancel'),['cancelled','handed_off','completed'].includes(task.state)),action('task-finish',()=>a.task('finish'),['cancelled','handed_off','completed'].includes(task.state)))}))):null)
  const notices=h('div',{className:'bf-notices'},
   !m.supported?h('div',{role:'status',className:'bf-notice'},t('unsupportedHost')):null,
   m.supported&&!m.connected?h('div',{role:'status',className:'bf-notice'},t('disconnected')):null,
@@ -54,7 +54,7 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
   task&&!known?h('div',{role:'alert',className:'bf-notice'},t('unknownStateHint')):null,
   task?.writeBlocked?h('div',{role:'alert',className:'bf-notice bf-critical'},t(task.state==='read_only'?'taskReadOnly':'taskBlocked')):null,
   m.error?h('div',{role:'alert',className:'bf-notice bf-critical'},t('operationFailed')):null,
-  waiting?h('section',{'data-browser-flow-user-wait':'',className:'bf-notice'},h('h4',null,t('waitingUser')),h('p',null,waiting.reason),h('p',{className:'bf-secondary'},waiting.resumeCondition),field('userInput',t('userInput'),ui.input({'data-browser-flow-input':'user-input',value:m.userInput,onChange:e=>a.changeUserInput(e.target.value),disabled:m.busy})),action('task-resume',()=>a.task('resume'),m.busy||!!task?.writeBlocked||!m.connected,true)):null)
+  waiting?h('section',{'data-browser-flow-user-wait':'',className:'bf-notice'},h('h4',null,t('waitingUser')),h('p',null,waiting.reason),h('p',{className:'bf-secondary'},waiting.resumeCondition),field('userInput',t('userInput'),ui.input({'data-browser-flow-input':'user-input',value:m.userInput,onChange:e=>a.changeUserInput(e.target.value),disabled:m.busy})),action('task-resume',()=>a.task('resume'),m.busy||!!task?.writeBlocked||!!m.stopped||!m.connected,true)):null)
  const pageRows=m.pages.map(page=>{
   const isBound=m.boundPage===page.lease,open=m.pageDetails.includes(page.lease)
   let origin=page.url;try{origin=new URL(page.url).origin;if(origin==='null')origin=page.url}catch{/* The page probe may return a non-HTTP document; Host policy still owns admission. */}

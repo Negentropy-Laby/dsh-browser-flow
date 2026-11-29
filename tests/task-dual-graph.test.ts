@@ -185,3 +185,17 @@ it('assembles large Chinese dual-view and resource details with character contin
  const exploration=await read('graph:exploration')
  assert.ok(expectList(exploration.nodes).some(n=>expectRecord(expectRecord(n).data).goal==='中文😀'.repeat(300)))
 })
+
+it('blocks writes when the binding retires between the page acknowledgement and publication',async t=>{
+ const env=await ready(t)
+ await env.bind('a')
+ env.service.state.run=async lease=>{
+   env.service.state.revoke({controlLeaseId:lease.id},'runtime disconnected after acknowledgement')
+   return {ok:true,value:{dispatched:true}}
+ }
+ const result=await env.tool('a','browser_act',{action:'click',documentToken:'doc-a',elementRef:'el-0'})
+ assert.equal(expectFailure(result).code,'unknown_outcome')
+ const data=env.store.openTask(env.access)
+ assert.equal(data.events.at(-1)?.data.outcome,'unknown_outcome')
+ assert.equal(data.blocked,true)
+})
