@@ -256,6 +256,7 @@ test('a rejected revision releases only its own pause after a fresh confirmation
   assert.ok(guest.state.programs.includes('observe'))
   operation='delay'
   const changing=revise();await entered.promise
+  assert.equal((await revise()).error?.code,'task_busy')
   await runtime.task('session-1','cancel',{task:TASK})
   readback.resolve({ok:true,value:runtimeTask});await changing
   assert.equal(runtime.snapshot('session-1').stopped,true)
@@ -286,9 +287,10 @@ for(const stalled of ['identity','poll'] as const){
 test('the last Session owner retires polling and a late reply cannot restore its connection',async t=>{
   const guest=runtimeGuest(),gate=runtimeDeferred<unknown>(),entered=runtimeDeferred<void>()
   let elements=[guest.element],ids=['session-1'],delayed=false
-  const instances:string[]=[]
+  const instances:string[]=[],withdrawals:Record<string,unknown>[]=[]
   const runtime=createBrowserRuntime({carrier:{protocolVersion:1},pageCode:runtimePrograms,elements:()=>elements,sessionIds:()=>ids,pollIntervalMs:60000,
     transport:async(route,body)=>{
+      if(route===ROUTES.hello)withdrawals.push(body)
       if(route!==ROUTES.poll)return {ok:true,value:{}}
       instances.push(String(body.instanceId));if(delayed){entered.resolve();return gate.promise}
       return runtimeReply(runtimeBinding)
@@ -302,6 +304,7 @@ test('the last Session owner retires polling and a late reply cannot restore its
   await Promise.all([pending,retired])
   const count=instances.length;await runtime.refresh()
   assert.equal(instances.length,count)
+  assert.deepEqual(withdrawals,[{protocolVersion:5,kind:'hello',sessionId:'session-1',connectionGeneration:2,panel:{instanceId:instances[0],pages:[]}}])
   assert.equal(guest.state.programs.includes('observe'),false)
   delayed=false;elements=[guest.element];await runtime.refresh()
   assert.notEqual(instances.at(-1),instances[0])

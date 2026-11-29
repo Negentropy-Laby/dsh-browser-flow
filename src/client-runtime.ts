@@ -34,7 +34,7 @@ interface RuntimeBinding extends BrowserBinding {element:GuestElement;url:string
 interface RuntimeSession {
   instanceId:string;generation:number;view:BrowserRuntimeSnapshot;bound?:RuntimeBinding
   listeners:Set<(value:BrowserRuntimeSnapshot)=>void>;stoppedRuns:Set<string>
-  operations:number; controller:AbortController; lostConnection:boolean;mutationVersion:number;cleanupVersion:number;polling?:Promise<void>
+  operations:number; revising:boolean; announced:boolean; controller:AbortController; lostConnection:boolean;mutationVersion:number;cleanupVersion:number;polling?:Promise<void>
 }
 export interface BrowserRuntimeOptions {
   core?:ClientHelpers;pageCode?:PagePrograms;carrier?:object
@@ -76,7 +76,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
       else for(let i=0;i<bytes.length;i++)bytes[i]=Math.floor(Math.random()*256)
       row={instanceId:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),generation:1,
         view:{sessionId,supported,connected:false,liveAgent:false,pages:[],definitions:[],stopped:false},
-        listeners:new Set(),stoppedRuns:retiredStops.get(sessionId)??new Set(),operations:0,controller:new AbortController(),lostConnection:false,mutationVersion:0,cleanupVersion:0}
+        listeners:new Set(),stoppedRuns:retiredStops.get(sessionId)??new Set(),operations:0,revising:false,announced:false,controller:new AbortController(),lostConnection:false,mutationVersion:0,cleanupVersion:0}
       retiredStops.delete(sessionId)
       sessions.set(sessionId,row)
     }
@@ -223,6 +223,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
           else if(live.documentToken!==held.documentToken)await invalidate(row,held,live)
         }
         if(!current(row,life,generation))return
+        row.announced=true
         const reply=await wire(ROUTES.poll,{...identityEnvelope(row),pages:row.view.pages},row.controller.signal)
         if(!current(row,life,generation))return
         if(!reply.ok||reply.value.protocolVersion!==PROTOCOL_VERSION){
@@ -253,8 +254,14 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     return pending
   }
   const disconnect=(row:RuntimeSession)=>{
-    const binding=row.bound
-    if(binding)void wire(ROUTES.invalidate,{...identityEnvelope(row),lease:binding.lease,event:'connection_lost'}).catch(()=>{})
+    if(row.announced){
+      // Retire the Host inventory as well as its binding. An older poll arriving
+      // late cannot re-advertise a Guest after this connection generation.
+      row.generation+=1
+      row.announced=false
+      void wire(ROUTES.hello,{kind:'hello',sessionId:row.view.sessionId,connectionGeneration:row.generation,
+        panel:{instanceId:row.instanceId,pages:[]}}).catch(()=>{})
+    }
     row.controller.abort()
     clearBinding(row)
     row.polling=undefined
@@ -326,9 +333,15 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   }
   const request=async(sessionId:string,route:string,operation:string,fields:Record<string,unknown>)=>{
     const row=rowFor(sessionId)
+    const revising=route===ROUTES.task&&operation==='revise'
+    if(revising&&row.revising)return runtimeError('task_busy','a scope revision is already pending')
+    if(revising)row.revising=true
     row.operations+=1
     try{return await operate(row,route,operation,fields)}
-    finally{row.operations-=1}
+    finally{
+      row.operations-=1
+      if(revising)row.revising=false
+    }
   }
   const stop=()=>{
     if(!running)return
