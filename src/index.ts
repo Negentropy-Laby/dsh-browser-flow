@@ -833,6 +833,7 @@ closing: Promise<void> | undefined;
     }
 
     const body = raw as Record<string, unknown>
+    if(body.protocolVersion!==PROTOCOL_VERSION)return Response.json(failure('protocol_violation', 'invalidate requires protocol v'+PROTOCOL_VERSION),{status:400})
     const { instanceId, connectionGeneration, lease, event, documentToken } = body
     if (typeof instanceId !== 'string' || typeof lease !== 'string' || typeof event !== 'string'
       || !(typeof connectionGeneration === 'number' && Number.isSafeInteger(connectionGeneration))) {

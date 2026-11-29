@@ -262,3 +262,63 @@ test('a rejected revision releases only its own pause after a fresh confirmation
   operation='unknown';await revise();await runtime.refresh()
   assert.equal(runtime.snapshot('session-1').binding,undefined)
 })
+
+for(const stalled of ['identity','poll'] as const){
+  test('a stalled '+stalled+' in another Session leaves this Session available', {timeout:3000},async t=>{
+    const blocked=runtimeGuest('session-2','guest-2'),healthy=runtimeGuest()
+    const gate=runtimeDeferred<void>(),started=runtimeDeferred<void>()
+    const pause=async()=>{started.resolve();await gate.promise}
+    if(stalled==='identity')blocked.state.before=pause
+    let sequence=0
+    const runtime=createBrowserRuntime({carrier:{protocolVersion:1},pageCode:runtimePrograms,elements:()=>[blocked.element,healthy.element],sessionIds:()=>[],pollIntervalMs:60000,
+      transport:async(route,body)=>{
+        if(route!==ROUTES.poll)return {ok:true,value:{}}
+        if(body.sessionId==='session-2'){if(stalled==='poll')await pause();return runtimeReply()}
+        return runtimeReply(runtimeBinding,[runtimeCommand('read-'+sequence,sequence++)])
+      }})
+    t.after(()=>{runtime.stop();gate.resolve()})
+    runtime.start();await started.promise
+    await runtime.ensureSession('session-1');await runtime.ensureSession('session-1')
+    assert.ok(healthy.state.programs.filter(s=>s==='observe').length>=2)
+  })
+}
+
+test('the last Session owner retires polling and a late reply cannot restore its connection',async t=>{
+  const guest=runtimeGuest(),gate=runtimeDeferred<unknown>(),entered=runtimeDeferred<void>()
+  let elements=[guest.element],ids=['session-1'],delayed=false
+  const instances:string[]=[]
+  const runtime=createBrowserRuntime({carrier:{protocolVersion:1},pageCode:runtimePrograms,elements:()=>elements,sessionIds:()=>ids,pollIntervalMs:60000,
+    transport:async(route,body)=>{
+      if(route!==ROUTES.poll)return {ok:true,value:{}}
+      instances.push(String(body.instanceId));if(delayed){entered.resolve();return gate.promise}
+      return runtimeReply(runtimeBinding)
+    }})
+  t.after(()=>runtime.stop())
+  runtime.start();await runtime.refresh()
+  const unsubscribe=runtime.subscribe('session-1',()=>{});await runtime.refresh();unsubscribe()
+  delayed=true;const pending=runtime.refresh();await entered.promise
+  elements=[];ids=[]
+  const retired=runtime.refresh();gate.resolve(runtimeReply(runtimeBinding,[runtimeCommand('expired',0)]))
+  await Promise.all([pending,retired])
+  const count=instances.length;await runtime.refresh()
+  assert.equal(instances.length,count)
+  assert.equal(guest.state.programs.includes('observe'),false)
+  delayed=false;elements=[guest.element];await runtime.refresh()
+  assert.notEqual(instances.at(-1),instances[0])
+})
+
+test('an unconfirmed revision stays paused through Session retirement and discovery',async t=>{
+  const guest=runtimeGuest()
+  let visible=true
+  const runtime=createBrowserRuntime({carrier:{protocolVersion:1},pageCode:runtimePrograms,elements:()=>visible?[guest.element]:[],sessionIds:()=>[],pollIntervalMs:60000,
+    transport:async route=>{
+      if(route===ROUTES.task)throw Error('reply lost')
+      return route===ROUTES.poll?runtimeReply(runtimeBinding):{ok:true,value:{}}
+    }})
+  t.after(()=>runtime.stop());runtime.start();await runtime.refresh()
+  assert.equal((await runtime.task('session-1','revise',{task:TASK})).error?.code,'connection_lost')
+  visible=false;await runtime.refresh()
+  visible=true;await runtime.refresh()
+  assert.equal(runtime.snapshot('session-1').stopped,true)
+  assert.equal(runtime.snapshot('session-1').binding,undefined)
+})

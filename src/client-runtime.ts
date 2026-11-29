@@ -34,7 +34,7 @@ interface RuntimeBinding extends BrowserBinding {element:GuestElement;url:string
 interface RuntimeSession {
   instanceId:string;generation:number;view:BrowserRuntimeSnapshot;bound?:RuntimeBinding
   listeners:Set<(value:BrowserRuntimeSnapshot)=>void>;stoppedRuns:Set<string>
-  lostConnection:boolean;mutationVersion:number;cleanupVersion:number;polling?:Promise<void>
+  operations:number; controller:AbortController; lostConnection:boolean;mutationVersion:number;cleanupVersion:number;polling?:Promise<void>
 }
 export interface BrowserRuntimeOptions {
   core?:ClientHelpers;pageCode?:PagePrograms;carrier?:object
@@ -57,10 +57,12 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   const supported=core.hostSupportsPageControl(carrier),sessions=new Map<string,RuntimeSession>()
   const elements=options.elements??(()=>typeof document==='undefined'?[]:[...document.querySelectorAll<GuestElement>(core.WEBVIEW_SELECTOR)])
   const sessionIds=options.sessionIds??(()=>typeof document==='undefined'?[]:[...document.querySelectorAll('[data-sidebar-right-session]')].map(e=>e.getAttribute('data-sidebar-right-session')??'').filter(Boolean))
-  let running=false,lifecycle=0,timer:ReturnType<typeof setInterval>|undefined,refreshing:Promise<void>|undefined
+  // Only unconfirmed stops survive removal of a Session's DOM and transport.
+  const retiredStops=new Map<string,Set<string>>()
+  let running=false,lifecycle=0,timer:ReturnType<typeof setInterval>|undefined
   const scopeKey=(scope:RunScope)=>JSON.stringify([scope.profileId,scope.taskId,scope.ownerSessionId,scope.scopeRevision,scope.runId,scope.workflowRef])
   const runtimeError=(code:string,message:string):PanelReply=>({ok:false,error:{code,message}})
-  const current=(row:RuntimeSession,life:number,generation:number)=>running&&lifecycle===life&&row.generation===generation
+  const current=(row:RuntimeSession,life:number,generation:number)=>running&&lifecycle===life&&row.generation===generation&&sessions.get(row.view.sessionId)===row
   const isStopped=(row:RuntimeSession,scope:RunScope)=>row.stoppedRuns.has(scopeKey(scope))
   const publish=(row:RuntimeSession,patch:Partial<BrowserRuntimeSnapshot>={})=>{
     row.view={...row.view,...patch}
@@ -74,15 +76,16 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
       else for(let i=0;i<bytes.length;i++)bytes[i]=Math.floor(Math.random()*256)
       row={instanceId:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),generation:1,
         view:{sessionId,supported,connected:false,liveAgent:false,pages:[],definitions:[],stopped:false},
-        listeners:new Set(),stoppedRuns:new Set(),lostConnection:false,mutationVersion:0,cleanupVersion:0}
+        listeners:new Set(),stoppedRuns:retiredStops.get(sessionId)??new Set(),operations:0,controller:new AbortController(),lostConnection:false,mutationVersion:0,cleanupVersion:0}
+      retiredStops.delete(sessionId)
       sessions.set(sessionId,row)
     }
     return row
   }
-  const wire=async(route:string,body:Record<string,unknown>):Promise<PanelReply>=>{
+  const wire=async(route:string,body:Record<string,unknown>,signal?:AbortSignal):Promise<PanelReply>=>{
     const envelope={protocolVersion:PROTOCOL_VERSION,...body}
     if(options.transport)return decodePanelReply(await options.transport(route,envelope))
-    const response=await fetch(route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(envelope),credentials:'same-origin'})
+    const response=await fetch(route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(envelope),credentials:'same-origin',signal})
     try{return decodePanelReply(await response.json())}catch{return runtimeError('protocol_violation',`Host answered ${String(response.status)} without valid JSON`)}
   }
   const identityEnvelope=(row:RuntimeSession)=>({instanceId:row.instanceId,connectionGeneration:row.generation,sessionId:row.view.sessionId})
@@ -114,25 +117,33 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     if(row.bound===binding)clearBinding(row)
     try{await wire(ROUTES.invalidate,{...identityEnvelope(row),lease:binding.lease,event:event??navigationEvent(binding.url,live?.url),...(live?{documentToken:live.documentToken}:{})})}catch{/* Reconnection fences an unavailable transport. */}
   }
-  const discover=async(life:number)=>{
-    const found=new Map<string,DiscoveredPage[]>()
-    for(const id of sessionIds())if(typeof id==='string'&&id.length>0&&id.length<=200)found.set(id,[])
-    if(!supported)return found
-    for(const element of elements()){
-      if(!running||lifecycle!==life)return found
+  const pageGroups=()=>{
+    const groups=new Map<string,GuestElement[]>()
+    for(const id of sessionIds())if(id&&id.length<=200)groups.set(id,[])
+    if(supported)for(const element of elements()){
+      const id=core.identityOf(element)
+      if(!element.isConnected||!id.lease||!id.sessionId||id.sessionId.length>200)continue
+      const group=groups.get(id.sessionId)
+      if(group)group.push(element)
+      else groups.set(id.sessionId,[element])
+    }
+    return groups
+  }
+  const discover=async(row:RuntimeSession,guests:GuestElement[],life:number,generation:number)=>{
+    const pages:DiscoveredPage[]=[]
+    for(const element of guests){
+      if(!current(row,life,generation))break
       const identity=core.identityOf(element)
-      // An unmarked or foreign guest cannot be attributed to the currently rendered panel.
-      if(!identity.lease||!identity.sessionId||identity.sessionId.length>200||!element.isConnected)continue
+      if(!element.isConnected||identity.sessionId!==row.view.sessionId||!identity.lease)continue
       let probe:unknown
       try{probe=await element.executeJavaScript(pageCode.identity,true)}catch{continue}
-      if(!running||lifecycle!==life)return found
+      if(!current(row,life,generation))break
       if(!isRecord(probe)||probe.ok!==true||!isRecord(probe.value)||typeof probe.value.url!=='string'||typeof probe.value.title!=='string'||typeof probe.value.documentToken!=='string')continue
       const after=core.identityOf(element)
       if(!element.isConnected||after.sessionId!==identity.sessionId||after.lease!==identity.lease||after.partition!==identity.partition)continue
-      const page:DiscoveredPage={...identity,url:probe.value.url,title:probe.value.title,documentToken:probe.value.documentToken}
-      const pages=found.get(identity.sessionId)??[];pages.push(page);found.set(identity.sessionId,pages)
+      pages.push({...identity,url:probe.value.url,title:probe.value.title,documentToken:probe.value.documentToken})
     }
-    return found
+    return pages
   }
   const adoptBinding=(row:RuntimeSession,binding:BrowserBinding|null|undefined)=>{
     if(!binding||isStopped(row,binding.task)||binding.task.ownerSessionId!==row.view.sessionId||binding.connectionGeneration!==row.generation||!row.view.task||!sameRunScope(binding.task,row.view.task.task)||['cancelled','completed','handed_off','read_only'].includes(row.view.task.state)){
@@ -193,7 +204,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     if(!stillCurrent())return {outcome:'failed',error:{code:'revoked',message:'the task stopped before page execution'}}
     try{return core.classifyResult(await element.executeJavaScript(source,true))}catch(error){return core.classifyThrow(error)}
   }
-  const pollSession=(row:RuntimeSession):Promise<void>=>{
+  const pollSession=(row:RuntimeSession,guests:GuestElement[]):Promise<void>=>{
     if(row.polling)return row.polling
     if(!running)return Promise.resolve()
     const life=lifecycle
@@ -201,6 +212,9 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
       if(row.lostConnection){row.lostConnection=false;row.generation+=1;clearBinding(row)}
       const generation=row.generation,mutationVersion=row.mutationVersion
       try{
+        const pages=await discover(row,guests,life,generation)
+        if(!current(row,life,generation))return
+        publish(row,{pages})
         const held=row.bound
         if(held){
           const live=row.view.pages.find(page=>page.lease===held.lease&&page.partition===held.partition)
@@ -209,7 +223,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
           else if(live.documentToken!==held.documentToken)await invalidate(row,held,live)
         }
         if(!current(row,life,generation))return
-        const reply=await wire(ROUTES.poll,{...identityEnvelope(row),pages:row.view.pages})
+        const reply=await wire(ROUTES.poll,{...identityEnvelope(row),pages:row.view.pages},row.controller.signal)
         if(!current(row,life,generation))return
         if(!reply.ok||reply.value.protocolVersion!==PROTOCOL_VERSION){
           row.lostConnection=true;clearBinding(row);publish(row,{connected:false,liveAgent:false,error:reply.error??{code:'protocol_violation',message:'reload the matching Host and Client'}});return
@@ -238,28 +252,43 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     row.polling=pending
     return pending
   }
-  const refresh=():Promise<void>=>{
-    if(!running)return Promise.resolve()
-    if(refreshing)return refreshing
-    const life=lifecycle
-    const pending=(async()=>{
-      const found=await discover(life)
-      if(!running||lifecycle!==life)return
-      for(const id of found.keys())rowFor(id)
-      for(const row of sessions.values())publish(row,{pages:found.get(row.view.sessionId)??[]})
-      await Promise.all([...sessions.values()].map(pollSession))
-    })().finally(()=>{if(refreshing===pending)refreshing=undefined})
-    refreshing=pending
-    return pending
+  const disconnect=(row:RuntimeSession)=>{
+    const binding=row.bound
+    if(binding)void wire(ROUTES.invalidate,{...identityEnvelope(row),lease:binding.lease,event:'connection_lost'}).catch(()=>{})
+    row.controller.abort()
+    clearBinding(row)
+    row.polling=undefined
+    row.lostConnection=true
+    publish(row,{connected:false,liveAgent:false})
   }
+  const schedule=()=>{
+    const groups=pageGroups(),work:Promise<void>[]=[]
+    for(const id of groups.keys())rowFor(id)
+    for(const [id,row] of sessions){
+      if(groups.has(id)||row.listeners.size||row.operations){
+        work.push(pollSession(row,groups.get(id)??[]))
+      }else{
+        const task=row.view.task
+        if(!task&&row.stoppedRuns.size)retiredStops.set(id,row.stoppedRuns)
+        if(task&&isStopped(row,task.task)&&!['cancelled','handed_off','completed'].includes(task.state)){
+          retiredStops.set(id,new Set([scopeKey(task.task)]))
+        }
+        sessions.delete(id)
+        disconnect(row)
+      }
+    }
+    return work
+  }
+  const refresh=async()=>{if(running)await Promise.all(schedule())}
   const ensureSession=async(sessionId:string)=>{
-    const row=rowFor(sessionId)
     if(!running)return
-    await refresh()
-    if(!row.view.connected)await pollSession(row)
-  }
-  const operate=async(sessionId:string,route:string,operation:string,fields:Record<string,unknown>):Promise<PanelReply>=>{
     const row=rowFor(sessionId)
+    row.operations+=1
+    try{await pollSession(row,pageGroups().get(sessionId)??[])}
+    finally{row.operations-=1}
+  }
+  const operate=async(row:RuntimeSession,route:string,operation:string,fields:Record<string,unknown>):Promise<PanelReply>=>{
+    const sessionId=row.view.sessionId,life=lifecycle
     const mutationVersion=route===ROUTES.task?++row.mutationVersion:row.mutationVersion
     const scope=row.view.task?.task
     const revisionPause=operation==='revise'&&scope&&!isStopped(row,scope)?scope:undefined
@@ -270,8 +299,8 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     if(!running)return runtimeError('connection_stale','Browser Flow is not enabled')
     // A stop acts locally before waiting for network or an in-flight page attempt.
     if(!row.view.connected)await ensureSession(sessionId)
-    if(!running||!row.view.connected)return runtimeError('connection_stale','the Host connection is unavailable')
-    const life=lifecycle,generation=row.generation
+    if(!running||lifecycle!==life||!row.view.connected)return runtimeError('connection_stale','the Host connection is unavailable')
+    const generation=row.generation
     if(mutationVersion!==row.mutationVersion)return runtimeError('connection_stale','a newer task operation superseded this request')
     try{
       const reply=await wire(route,{...identityEnvelope(row),...(route===ROUTES.task?{taskOperation:operation}:{fileOperation:operation}),...fields})
@@ -291,26 +320,27 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
         const changedScope=!!row.view.task&&!sameRunScope(row.view.task.task,reply.value.task)
         publish(row,{task:reply.value,...(changedScope?{cleanupError:undefined}:{}),stopped:isStopped(row,reply.value.task)})
       }
-      if(reply.ok&&route===ROUTES.files)await refresh()
+      if(reply.ok&&route===ROUTES.files)await ensureSession(sessionId)
       return reply
     }catch{return runtimeError('connection_lost','the Host connection is unavailable')}
+  }
+  const request=async(sessionId:string,route:string,operation:string,fields:Record<string,unknown>)=>{
+    const row=rowFor(sessionId)
+    row.operations+=1
+    try{return await operate(row,route,operation,fields)}
+    finally{row.operations-=1}
   }
   const stop=()=>{
     if(!running)return
     running=false;lifecycle+=1
-    refreshing=undefined
     if(timer!==undefined){clearInterval(timer);timer=undefined}
-    for(const row of sessions.values()){
-      const binding=row.bound
-      if(binding)void wire(ROUTES.invalidate,{...identityEnvelope(row),lease:binding.lease,event:'connection_lost'}).catch(()=>{})
-      clearBinding(row);row.polling=undefined;row.lostConnection=true;publish(row,{connected:false,liveAgent:false})
-    }
+    for(const row of sessions.values())disconnect(row)
   }
   return {
-    start(){if(!running){running=true;lifecycle+=1;void refresh();timer=setInterval(()=>{void refresh()},options.pollIntervalMs??POLL_INTERVAL_MS)}return stop},stop,refresh,ensureSession,
+    start(){if(!running){running=true;lifecycle+=1;for(const row of sessions.values())row.controller=new AbortController();schedule();timer=setInterval(()=>{schedule()},options.pollIntervalMs??POLL_INTERVAL_MS)}return stop},stop,refresh,ensureSession,
     snapshot:sessionId=>rowFor(sessionId).view,
     subscribe(sessionId,listener){const row=rowFor(sessionId);row.listeners.add(listener);listener(row.view);void ensureSession(sessionId);return ()=>{row.listeners.delete(listener)}},
-    task:(sessionId,operation,fields={})=>operate(sessionId,ROUTES.task,operation,fields),
-    file:(sessionId,operation,fields={})=>operate(sessionId,ROUTES.files,operation,fields),
+    task:(sessionId,operation,fields={})=>request(sessionId,ROUTES.task,operation,fields),
+    file:(sessionId,operation,fields={})=>request(sessionId,ROUTES.files,operation,fields),
   }
 }

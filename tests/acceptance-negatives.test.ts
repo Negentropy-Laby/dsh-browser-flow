@@ -180,3 +180,15 @@ describe('R01/§6.3: the invalidate route carries the document the panel now sho
     assert.equal(refused.body.error.code, 'protocol_violation')
   })
 })
+
+it('only v5 invalidations can retire a live binding',async()=>{
+  const host=makeHost(),lease=await bound(host),route=present(host.routes.get('POST /api/browser-flow/invalidate'))
+  const fields={instanceId:'panel-1',connectionGeneration:1,lease:PAGE.lease,event:'page_destroyed'}
+  for(const protocolVersion of [4,undefined]){
+    const response=await call(route,{...fields,protocolVersion})
+    assert.equal(response.status,400)
+    assert.equal(response.body.error.code,'protocol_violation')
+    assert.equal(host.service.panelBinding('panel-1',1,'session-1')?.controlLeaseId,lease.controlLeaseId)
+  }
+  assert.equal((await call(route,fields)).body.value.affected.length,1)
+})
