@@ -24,6 +24,10 @@ instructions and private run data remain outside the distributed package.
 
 ## Install
 
+Browser Flow supports DeepSeek Harness `>=0.2.1-rc.2 <0.2.4-0` on Desktop.
+The installer checks `engines.dsh` in this package's manifest. This includes
+prereleases from `0.2.1-rc.2` through the `0.2.3` series.
+
 Use an existing DeepSeek Harness Desktop profile. From this repository, install
 the locked dependencies and build the Client:
 

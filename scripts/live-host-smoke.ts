@@ -19,8 +19,9 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 function field(value:unknown,...keys:string[]):unknown {
@@ -31,8 +32,6 @@ function field(value:unknown,...keys:string[]):unknown {
 function listField(value:unknown,...keys:string[]):unknown[]|undefined {const list=field(value,...keys);return Array.isArray(list)?list:undefined}
 function requireEnv(name:string):string {const value=process.env[name];if(!value)throw new Error('Set DSH_BF_SMOKE_ELECTRON and DSH_BF_SMOKE_CLI to the installed carrier paths; no installation path is assumed.');return value}
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-/** Isolated home so the user's real profile is never touched. */
-const scratch = join(process.env.USERPROFILE ?? process.env.HOME ?? '.', '.dsh-bf-smoke')
 /** Installed Electron binary; the carrier CLI is a `.cmd` wrapper around it. */
 const electron = requireEnv('DSH_BF_SMOKE_ELECTRON')
 /** The carrier's own CLI entry inside the packaged payload. */
@@ -111,10 +110,10 @@ function check(name:string, condition:boolean, detail?:string) {
   process.stdout.write(`${condition ? 'ok  ' : 'FAIL'} ${name}${condition || detail === undefined ? '' : ` — ${detail}`}\n`)
 }
 
-async function main() {
-  rmSync(scratch, { recursive: true, force: true })
-  mkdirSync(scratch, { recursive: true })
+async function main(scratch: string) {
   const env = { ...process.env, DSH_HOME: scratch }
+  const version = await runCarrier(['--version'], env)
+  if (version.code !== 0 || !version.stdout.trim()) throw new Error('The selected CLI did not report its Harness version')
 
   // 1. Install through the real carrier CLI.
   const install = await runCarrier(['plugin', '--profile', 'web', 'add', `link:${root}`], env)
@@ -205,24 +204,27 @@ async function main() {
   } finally {
     host.kill()
     await new Promise(resolve => setTimeout(resolve, 1_500))
-    if (process.argv.includes('--keep')) {
-      process.stdout.write(`smoke home kept at ${scratch}\n`)
-    } else {
-      rmSync(scratch, { recursive: true, force: true })
-    }
   }
 
   const failed = results.filter(result => !result.ok)
   mkdirSync(join(root, '.evidence'), { recursive: true })
-  writeFileSync(join(root, '.evidence', 'live-host-smoke.json'), `${JSON.stringify({
+  const receipt = join(root, '.evidence', `${basename(scratch)}.json`)
+  writeFileSync(receipt, `${JSON.stringify({
     recordedAt: new Date().toISOString(),
-    host: 'installed Desktop runtime via resources/runtime/cli/bin/dsh.cmd',
+    harnessVersion: version.stdout.trim(),
     profile: 'web (isolated DSH_HOME)',
     port,
     checks: results,
-  }, undefined, 2)}\n`)
+  }, undefined, 2)}\n`, { flag: 'wx' })
+  process.stdout.write(`Receipt: ${receipt}\n`)
   process.stdout.write(`\n${String(results.length - failed.length)}/${String(results.length)} checks passed\n`)
   if (failed.length > 0) process.exitCode = 1
 }
 
-await main()
+const scratch = mkdtempSync(join(tmpdir(), 'dsh-bf-smoke-'))
+try {
+  await main(scratch)
+} finally {
+  if (process.argv.includes('--keep')) process.stdout.write(`smoke home kept at ${scratch}\n`)
+  else rmSync(scratch, { recursive: true, force: true })
+}

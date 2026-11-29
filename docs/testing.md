@@ -13,6 +13,21 @@ it the scripts look for a sibling `deepseek-harness` directory. `DSH_TSC` can ex
 the TypeScript compiler entry; absence is a failure, not a successful skip. These values are private environment configuration;
 no contributor's checkout or installation path is committed.
 
+Run `tests/harness-compatibility.test.ts` and `tests/host-loadability.test.ts`
+against the oldest supported release and each release line under qualification.
+The first exercises the selected Harness installer's interpretation of
+`engines.dsh` in the plugin manifest, including prerelease boundaries.
+The second registers and calls tools using that Host's tool service.
+For the Windows graph fixture, pass the built checkout and a new receipt path:
+
+```sh
+node --import tsx/esm tests/target-graph-host.ts <checkout> <new-receipt.json>
+```
+
+Graph and Desktop fixture receipts identify the observed Harness commit and
+version. Keep the selected Harness checkout clean for those receipts. A Desktop
+fixture also checks the running application's version against the checkout.
+
 To test an installed Host, provide its application archive explicitly:
 
 ```text
@@ -28,7 +43,8 @@ installation when available, otherwise recorded as unknown.
 The optional `npm run smoke:live` needs `DSH_BF_SMOKE_ELECTRON` and
 `DSH_BF_SMOKE_CLI` set to the existing absolute paths of the installed Electron
 binary and its carrier CLI entry. No installation path is assumed. This check
-uses an isolated profile and writes its receipt to ignored `.evidence/`.
+uses a fresh isolated profile and prints the path of its versioned result in
+the ignored `.evidence/` directory. Each run creates a separate receipt.
 
 ## Evidence scope
 

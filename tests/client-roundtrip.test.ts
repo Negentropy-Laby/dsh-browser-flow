@@ -325,6 +325,8 @@ describe('panel round trip in a real DOM', { skip: ready ? false : `missing DOM 
       // delivered), then the cross-origin one.
       assert.deepEqual(navEvents, ['same_origin_navigation', 'same_origin_navigation', 'cross_origin_navigation'])    } finally {
       if (reactRoot !== undefined) reactRoot.unmount()
+      // Keep the DOM available until React finishes the work scheduled by unmount.
+      await new Promise<void>(resolve => setImmediate(resolve))
       Reflect.set(globalThis,"window",saved.window)
       Reflect.set(globalThis,"document",saved.document)
       Reflect.set(globalThis,"dshDesktop",saved.dshDesktop)

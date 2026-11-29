@@ -40,7 +40,8 @@
     }
   },
   "engines": {
-    "node": "^22.19 || >=24"
+    "node": "^22.19 || >=24",
+    "dsh": ">=0.2.1-rc.2 <0.2.4-0"
   },
   "scripts": {
     "build": "node --import tsx/esm scripts/build-page.ts && node --import tsx/esm scripts/build-host.ts && node --import tsx/esm scripts/build-client.ts && node --import tsx/esm scripts/build-graph.ts",

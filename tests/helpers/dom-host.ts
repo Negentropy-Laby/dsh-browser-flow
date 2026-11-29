@@ -1,15 +1,25 @@
 /** Shared dependency lookup and per-instance Host wiring for synthetic DOM tests. */
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
 import { classifyResult, programFor, type PageOperation } from '../../src/clientcore.ts'
 import { decodePanelReply } from '../../src/client-wire.ts'
 import { PAGE_CODE } from '../../src/panel.ts'
 import { expectOk, expectRecord, present } from './assertions.ts'
 import type { Dispose, FetchRoute, HostContext, LiveAgent, PanelPage, ToolDefinition } from './ports.ts'
 
-/** @param checkout - selected Harness checkout. @param name - package name. @returns Its direct or first pnpm-store directory, when present. */
+/** @param checkout - selected Harness checkout. @param name - package name. @returns The Web application's React installation or the available DOM dependency directory. */
 export function resolveDependency(checkout: string, name: string): string | undefined {
+  if (name === 'react' || name === 'react-dom') {
+    const web = createRequire(resolve(checkout, 'apps', 'web', 'package.json'))
+    try {
+      return dirname(web.resolve(`${name}/package.json`))
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND') return undefined
+      throw error
+    }
+  }
   const direct = join(checkout, 'node_modules', name)
   if (existsSync(direct)) return direct
   const store = join(checkout, 'node_modules', '.pnpm')

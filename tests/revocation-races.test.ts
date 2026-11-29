@@ -6,30 +6,15 @@ import {fixturePrimitives} from './helpers/panel-ui.ts'
 const TASK=runScope({...BASE_TASK,workflowRef:'import'}),TASK_VIEW={...BASE_VIEW,task:TASK,fileMode:'legacy_import' as const}
 /** Revocation barriers exercised against the shipped bundle and real React/DOM. */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { resolveDependency, entryOf } from './helpers/dom-host.ts'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const checkout = process.env.DSH_CHECKOUT ?? join(root, '..', 'deepseek-harness')
-function dependency(name:string) {
-  const direct = join(checkout, 'node_modules', name)
-  if (existsSync(direct)) return direct
-  const store = join(checkout, 'node_modules', '.pnpm')
-  if (!existsSync(store)) return undefined
-  for (const entry of readdirSync(store)) {
-    if (!entry.startsWith(`${name.replace('/', '+')}@`)) continue
-    const candidate = join(store, entry, 'node_modules', name)
-    if (existsSync(candidate)) return candidate
-  }
-}
-function entry(directory:string) {
-  const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
-  return join(directory, manifest.main ?? 'index.js')
-}
-
-const packages = Object.fromEntries(['react', 'react-dom', 'jsdom'].map(name => [name, dependency(name)]))
+const packages = Object.fromEntries(['react', 'react-dom', 'jsdom'].map(name => [name, resolveDependency(checkout, name)]))
 const missing = Object.entries(packages).filter(([, directory]) => directory === undefined).map(([name]) => name)
 const options = { skip: missing.length ? `missing DOM dependencies: ${missing.join(', ')}` : false }
 
@@ -51,11 +36,11 @@ interface PanelFixture {
  finishHash(value?:number):Promise<Record<string,unknown>|undefined>
 }
 async function withPanel(run:(panel:PanelFixture)=>Promise<void>, fileRace = false) {
-  const { JSDOM } = await import(pathToFileURL(entry(present(packages.jsdom))).href)
-  const react = await import(pathToFileURL(entry(present(packages.react))).href)
+  const { JSDOM } = await import(pathToFileURL(entryOf(present(packages.jsdom))).href)
+  const react = await import(pathToFileURL(entryOf(present(packages.react))).href)
   const React = react.default ?? react
   const client = await import(pathToFileURL(join(present(packages['react-dom']), 'client.js')).href)
-  const main = await import(pathToFileURL(entry(present(packages['react-dom']))).href)
+  const main = await import(pathToFileURL(entryOf(present(packages['react-dom']))).href)
   const act = React.act ?? (await import(pathToFileURL(join(present(packages['react-dom']), 'test-utils.js')).href)).act
   const dom = new JSDOM('<div data-sidebar-right-session="session-1"><div data-sidebar-right-tab="tab-1"><webview name="guest-1" partition="persist:one" data-sidebar-browser-frame="webview"></webview></div></div><div id="root"></div>', { url: 'http://127.0.0.1:1/' })
   const { window } = dom
@@ -111,7 +96,9 @@ async function withPanel(run:(panel:PanelFixture)=>Promise<void>, fileRace = fal
   const globals = { window, document: window.document, navigator: window.navigator,
     dshDesktop: { protocolVersion: 1, browser: {} }, fetch,
     setInterval: (callback:()=>void) => { ticks.push(callback); return ticks.length }, clearInterval: () => {},
-    IS_REACT_ACT_ENVIRONMENT: true, performance: { now: () => clientTime } }
+    IS_REACT_ACT_ENVIRONMENT: true }
+  const originalNow = Object.getOwnPropertyDescriptor(performance, 'now')
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => clientTime })
   if(fileRace)Reflect.set(globals,'crypto',{subtle:{digest:()=>{hashEntered.resolve();return hashReply.promise}}})
   const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, writable: true, configurable: true })
@@ -186,6 +173,8 @@ async function withPanel(run:(panel:PanelFixture)=>Promise<void>, fileRace = fal
     fileReply.resolve()
     revokeReply.resolve()
     await act(async () => { reactRoot?.unmount() })
+    if (originalNow) Object.defineProperty(performance, 'now', originalNow)
+    else Reflect.deleteProperty(performance, 'now')
     for (const [key, descriptor] of saved) {
       if (descriptor === undefined) Reflect.deleteProperty(globalThis,key)
       else Object.defineProperty(globalThis, key, descriptor)

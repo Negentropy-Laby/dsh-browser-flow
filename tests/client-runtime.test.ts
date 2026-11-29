@@ -200,6 +200,8 @@ describe('client bundle in a real DOM', { skip: ready ? false : `missing built c
       assert.equal(effects.length, 3)
       for (const disposer of effects) assert.equal(typeof disposer, 'function')
     } finally {
+      // Keep the DOM available until React finishes the work scheduled by unmount.
+      await new Promise<void>(resolve => setImmediate(resolve))
       globalThis.window = saved.window
       globalThis.document = saved.document
       Object.defineProperty(globalThis, 'navigator', { value: saved.navigator, configurable: true })

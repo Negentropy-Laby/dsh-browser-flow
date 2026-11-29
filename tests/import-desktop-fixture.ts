@@ -8,6 +8,7 @@ import {resolve,join} from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {BrowserFlowService} from '../src/index.ts'
 import {resolveConfig} from '../src/config.ts'
+import { qualificationTarget } from './helpers/harness-target.ts'
 import {identityProgram,findProgram,actProgram} from '../src/pagecode.ts'
 import {importProgram} from '../src/import-page.ts'
 import {workbook,scope,people} from './import-fixture.ts'
@@ -23,11 +24,12 @@ const mainProgram=(name:string,...args:unknown[])=>`(${programs[name]})(${requir
 const pageProgram=(name:string)=>`(${programs[name]})()`
 const identity=expectRecord(await evaluate(mainProgram('desktopIdentity')))
 assert.equal(resolve(expectString(identity.appPath)).toLowerCase(),resolve(spec.cwd,'apps','desktop').toLowerCase(),'owned target Desktop')
+const target = await qualificationTarget(spec.cwd, expectString(identity.appVersion))
 const html=await readFile(new URL('../.cache/fixtures/bjrsj-import.html',import.meta.url),'utf8')
 const root=await mkdtemp(join(resolve('.cache'),'native-import-'));const file=join(root,'input.xlsx');const bytes=workbook();await writeFile(file,bytes,{flag:'wx'})
 const tasksDir=join(root,'tasks');await mkdir(join(tasksDir,'synthetic'),{recursive:true});await writeFile(join(tasksDir,'synthetic','steps.md'),'Synthetic fixture only; stop at the strict verifier result. No final submission.\n');await writeFile(join(tasksDir,'synthetic','definition.json'),JSON.stringify({schemaVersion:1,id:'synthetic',version:'1',adapter:'bjrsj',adapterVersion:1,origins:['https://fuwu.rsj.beijing.gov.cn'],resources:['steps.md'],workflows:[{id:'import',skill:'synthetic-import',description:'Synthetic native verification',instructions:['steps.md'],resources:[],stopBoundary:'import_confirmed'}]}));
 const sha256=createHash('sha256').update(bytes).digest('hex')
-const receipt:{recordedAt:string;appVersion:unknown;mainPid:unknown;electron:unknown;node:unknown;chrome:unknown;surface:string;cases:Record<string,unknown>[];passed?:boolean;failure?:string}={recordedAt:new Date().toISOString(),appVersion:identity.appVersion,mainPid:identity.pid,electron:expectRecord(identity.versions).electron,node:expectRecord(identity.versions).node,chrome:expectRecord(identity.versions).chrome,surface:'isolated synthetic BrowserWindow in owned Desktop; service-driven six-tool fixture; not a normal Agent turn or real portal',cases:[]}
+const receipt:{recordedAt:string;target:string;appVersion:string;mainPid:unknown;electron:unknown;node:unknown;chrome:unknown;surface:string;cases:Record<string,unknown>[];passed?:boolean;failure?:string}={recordedAt:new Date().toISOString(),target:target.commit,appVersion:target.version,mainPid:identity.pid,electron:expectRecord(identity.versions).electron,node:expectRecord(identity.versions).node,chrome:expectRecord(identity.versions).chrome,surface:'isolated synthetic BrowserWindow in owned Desktop; service-driven six-tool fixture; not a normal Agent turn or real portal',cases:[]}
 let fixtureId:number|undefined
 async function page(source:string){return evaluate(mainProgram('executeFixturePage',fixtureId,source))}
 try {
