@@ -52,7 +52,7 @@ export type TaskAccess = {
 };
 
 /** Profile-owned task store. Durable ownership never grants page control or replays commands. */
-import { graphInput, taskView } from './task-projections.ts'
+import { constraintSources, graphInput, taskView } from './task-projections.ts'
 import { taskFacts, taskReferences, taskCoverage, currentRunReferences } from './task-facts.ts'
 import { pageIdentity, resourceDescriptor, eventResourceDescriptor } from './task-resources.ts'
 import { GraphError } from './graph/protocol.ts'
@@ -795,7 +795,7 @@ tail: Promise<void>;
       currentProjection=graphProjectionId(graphHash(JSON.stringify([position,value,data.evidenceIssues??[]])))
       if((offset>0&&!projectionId)||(projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','coverage changed or identity is missing; restart detail at offset zero')
     }
-    else if(id==='goal')value={goal:data.manifest.goal,constraints:data.manifest.constraints,criteria:data.manifest.criteria,source:'user_declared'}
+    else if(id==='goal')value={...(data.manifest.schemaVersion===3?{constraintSources:constraintSources(data)}:{}),goal:data.manifest.goal,constraints:data.manifest.constraints,criteria:data.manifest.criteria,source:'user_declared'}
     else if(definitionName!==undefined)value={name:definitionName,text:data.snapshot!.files[definitionName],source:'definition_snapshot',digest:data.manifest.definitionDigest}
     else {
       const resource=id.startsWith('resource-')&&data.events.some(e=>e.type==='asset'&&validRunScope(e.data.run)&&eventResourceDescriptor(e,e.data.run).id===id)

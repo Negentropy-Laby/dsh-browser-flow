@@ -75,7 +75,7 @@ export declare function explorationState(task: TaskData): ExplorationState;
 export declare function taskAsset(task: TaskData, id: string, currentRunOnly?: boolean): TaskEvent | undefined;
 /** Validate only the proposed delta against the accepted prefix, without replay or mutation. */
 export declare function assertExplorationChange(task: TaskData, change: ExplorationChange): void;
-export declare function validExplorationEvent(row: Record<string, unknown>): boolean;
+export declare function validExplorationEvent(row: Record<string, unknown>, generation?: number): boolean;
 /** Reject an entire planned batch before evidence reads or any durable effects. */
 export declare function assertExplorationCapacity(row: Record<string, unknown> & {
     changes: ExplorationChange;
@@ -96,8 +96,9 @@ export declare function explorationNodeView(n: ExplorationNode, state: Explorati
     text?: string | undefined;
     proofSource?: string | null | undefined;
     evidenceVerification?: string | null | undefined;
-    data: Record<string, unknown>;
     summary: string;
+    goal_ids?: string[] | undefined;
+    data: Record<string, unknown>;
     id: string;
     kind: ExplorationKind;
     source: "agent" | "host" | "user_declared";
@@ -115,8 +116,9 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         text?: string | undefined;
         proofSource?: string | null | undefined;
         evidenceVerification?: string | null | undefined;
-        data: Record<string, unknown>;
         summary: string;
+        goal_ids?: string[] | undefined;
+        data: Record<string, unknown>;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
@@ -134,8 +136,9 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         text?: string | undefined;
         proofSource?: string | null | undefined;
         evidenceVerification?: string | null | undefined;
-        data: Record<string, unknown>;
         summary: string;
+        goal_ids?: string[] | undefined;
+        data: Record<string, unknown>;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
@@ -148,8 +151,9 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         text?: string | undefined;
         proofSource?: string | null | undefined;
         evidenceVerification?: string | null | undefined;
-        data: Record<string, unknown>;
         summary: string;
+        goal_ids?: string[] | undefined;
+        data: Record<string, unknown>;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
@@ -162,8 +166,9 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         text?: string | undefined;
         proofSource?: string | null | undefined;
         evidenceVerification?: string | null | undefined;
-        data: Record<string, unknown>;
         summary: string;
+        goal_ids?: string[] | undefined;
+        data: Record<string, unknown>;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
@@ -176,8 +181,9 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         text?: string | undefined;
         proofSource?: string | null | undefined;
         evidenceVerification?: string | null | undefined;
-        data: Record<string, unknown>;
         summary: string;
+        goal_ids?: string[] | undefined;
+        data: Record<string, unknown>;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
@@ -190,8 +196,9 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         text?: string | undefined;
         proofSource?: string | null | undefined;
         evidenceVerification?: string | null | undefined;
-        data: Record<string, unknown>;
         summary: string;
+        goal_ids?: string[] | undefined;
+        data: Record<string, unknown>;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";

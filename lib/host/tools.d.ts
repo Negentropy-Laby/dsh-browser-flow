@@ -128,6 +128,16 @@ export declare function createTools(service: ToolService, config: import('./conf
                         type: string;
                         description: string;
                     };
+                    goal_ids: {
+                        type: string;
+                        items: {
+                            type: string;
+                        };
+                        minItems: number;
+                        maxItems: number;
+                        uniqueItems: boolean;
+                        description: string;
+                    };
                     asset_ids: {
                         type: string;
                         items: {
@@ -174,6 +184,16 @@ export declare function createTools(service: ToolService, config: import('./conf
                                 summary: {
                                     type: string;
                                     maxLength: number;
+                                };
+                                goal_ids: {
+                                    type: string;
+                                    items: {
+                                        type: string;
+                                    };
+                                    minItems: number;
+                                    maxItems: number;
+                                    uniqueItems: boolean;
+                                    description: string;
                                 };
                                 asset_ids: {
                                     type: string;

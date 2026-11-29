@@ -10,6 +10,6 @@
     "-buildvcs=false",
     "-ldflags=-s -w -buildid="
   ],
-  "sourceSha256": "b932e2fe846efd128fe2ac51e5d05c16d839f83e603ff46a8681312bcdddb6b4",
-  "sha256": "451460d7b0e038bb0884adfd65f39e7aeb18de4f943074f74949820de8b0348c"
+  "sourceSha256": "a53ca3a00e6f956fd993f4a7408c7f462cdd8be6b3aa895d3bf5d436082edcf9",
+  "sha256": "f556bd419fd7344f89f28f025995bc8b49612f9206ab5a874a1e6d143032c026"
 }

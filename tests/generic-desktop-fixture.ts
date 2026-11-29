@@ -10,7 +10,7 @@ import {BrowserFlowService} from '../src/index.ts'
 import {resolveConfig} from '../src/config.ts'
 import {identityProgram} from '../src/pagecode.ts'
 import {attachInspector} from './helpers/inspector.ts'
-import {expectOk,expectRecord,expectString,expectNumber,present} from './helpers/assertions.ts'
+import {expectOk,expectRecord,expectString,expectNumber,expectList,present} from './helpers/assertions.ts'
 
 const [specFile,output]=process.argv.slice(2)
 if(!specFile||!output)throw new Error('usage: generic-desktop-fixture.ts <owned-desktop-start.json> <new-receipt.json>')
@@ -43,7 +43,8 @@ try{
   const tool=nativeToolPump(service,agent,page)
   let counter=0
   const explore=async(command:Record<string,unknown>)=>expectRecord(expectOk(await tool('browser_act',{action:'explore',explore:command,requestId:'native-'+(++counter),expectedVersion:service.tasks.openTask(access).events.length})))
-  await explore({op:'add_intent',summary:'Read the selected file and observe native upload'})
+  const goals=expectRecord(expectOk(await tool('browser_observe',{view:'task',query:{op:'list_goals'}})))
+  await explore({op:'add_intent',goal_ids:[expectRecord(expectList(expectRecord(goals.value).items)[0]).id],summary:'Read the selected file and observe native upload'})
   await explore({op:'claim_intent'})
   const ref=expectString(prepared.assetRef),first=expectRecord(expectOk(await tool('browser_observe',{view:'file',ref})))
   let serialized=expectString(first.text),offset=serialized.length

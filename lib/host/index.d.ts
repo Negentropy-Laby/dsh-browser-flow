@@ -147,11 +147,6 @@ export declare class BrowserFlowService {
             }[];
         };
         procedural_law_index: {
-            goal: {
-                text: string;
-                source: string;
-            };
-            constraints: string[];
             criteria: import("./graph/protocol.ts").Criterion[];
             waiting: {
                 id: string;
@@ -165,6 +160,27 @@ export declare class BrowserFlowService {
                 sourceSeq: number;
                 type: string;
             }[];
+            constraintSources?: {
+                dispatch: {
+                    owner: string;
+                    origins: string[];
+                    checks: string[];
+                };
+                conditions: {
+                    owner: string;
+                    evidence: string;
+                    trustedCriteria: string[];
+                };
+                hints: {
+                    owner: string;
+                    text: string[];
+                };
+            } | undefined;
+            goal: {
+                text: string;
+                source: string;
+            };
+            constraints: string[];
         };
         technical_law_index: {
             [x: string]: unknown;
@@ -241,8 +257,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -260,8 +277,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -274,8 +292,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -288,8 +307,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -302,8 +322,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -316,8 +337,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -449,8 +471,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -468,8 +491,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -482,8 +506,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -496,8 +521,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -510,8 +536,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
@@ -524,8 +551,9 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";

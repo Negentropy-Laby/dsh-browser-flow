@@ -111,6 +111,9 @@ func (p *Projection) applySemantic(event Event) error {
 		if from == nil || to == nil || from.run != event.Run || to.run != event.Run {
 			return errors.New("invalid_semantic_edge")
 		}
+		if e.Relation == "serves_goal" && (from.Kind != kindIntent || to.Kind != "goal") {
+			return errors.New("invalid_semantic_goal_link")
+		}
 		p.edge(e.ID, e.From, e.To, e.Relation, event.Seq)
 	}
 	if c.Completed {

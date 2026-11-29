@@ -32,7 +32,8 @@ for(const shape of ['native','aria'] as const)test(`generic normal tools observe
  const tool=(name:string,args:Record<string,unknown>)=>throughPage(service,()=>fake.tools.get(name)!.execute(args,{agent,signal:new AbortController().signal}),()=>pump({routes:fake.routes,window,pages,sessionId:agent.id})) as Promise<any>
  let request=0
  const explore=async(command:Record<string,unknown>)=>{const result=await tool('browser_act',{action:'explore',explore:command,requestId:'request-'+(++request),expectedVersion:service.tasks.openTask(access).events.length});assert.equal(result.ok,true,JSON.stringify(result));return result.value}
- await explore({op:'add_intent',summary:'Inspect the page and check its actual result'})
+ const goals=await tool('browser_observe',{view:'task',query:{op:'list_goals'}})
+ await explore({op:'add_intent',goal_ids:[goals.value.value.items[0].id],summary:'Inspect the page and check its actual result'})
  await explore({op:'claim_intent'})
  const observed=await tool('browser_observe',{view:'table'});assert.equal(observed.ok,true,JSON.stringify(observed))
  assert.equal(observed.value.tables[0].columns[0].text,header)

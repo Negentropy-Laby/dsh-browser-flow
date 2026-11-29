@@ -19,23 +19,51 @@ async function setup(t:import('node:test').TestContext,criteria:string[]=[],grap
  let access=await store.create('owner',{goal:'Produce the requested outcome',origins:['https://generic.test'],criteria})
  let counter=0
  const run=(command:Record<string,unknown>,id='r-'+(++counter))=>store.explore(access,command,id,store.openTask(access).events.length)
- const start=async()=>{const made=await run({op:'add_intent',summary:'Inspect and establish the requested outcome'});await run({op:'claim_intent'});return (made.ids as string[])[0]}
+ const start=async()=>{const made=await run({op:'add_intent',goal_ids:[...explorationState(store.openTask(access)).nodes.values()].filter(n=>n.kind==='goal').map(n=>n.id),summary:'Inspect and establish the requested outcome'});await run({op:'claim_intent'});return (made.ids as string[])[0]}
  const observe=()=>store.asset(access,'page',{contextOnly:false,documentToken:'document-a',result:{status:'settled',items:['A','B']}},'host',{persistOriginal:true})
  const checked=async(ref:string)=>{const r=await run({op:'check_evidence',assertion:{op:'equals',left:{ref,path:['result','status']},right:{value:'settled'}}});return String(r.check_ref)}
  const record=async(ref:string,check:string)=>{const r=await run({op:'record_fact',summary:'Observed the requested outcome',confidence:'observed',evidence_refs:[ref],check_refs:[check],asset_ids:[...currentResources(store.openTask(access)).keys()]});return (r.ids as string[])[0]}
  return {root,store,get access(){return access},set access(a){access=a},run,start,observe,checked,record,worker,config}
 }
 
-test('new generic task uses generation 2 and preserves original goals and conditions',async t=>{
+test('new generic task uses generation 3 and preserves original goals and conditions',async t=>{
  const h=await setup(t,['Every item accounted for'])
  const data=h.store.openTask(h.access),state=explorationState(data)
- assert.equal(data.manifest.schemaVersion,2);assert.equal(data.manifest.workflowRef,'exploration')
+ assert.equal(data.manifest.schemaVersion,3);assert.equal(data.manifest.workflowRef,'exploration')
  assert.equal([...state.nodes.values()].filter(n=>n.kind==='goal').length,2)
  await h.run({op:'set_goals',goals:[{text:'Additional result'}]})
  assert.equal([...explorationState(data).nodes.values()].filter(n=>n.kind==='goal'&&n.data.original).length,2)
  const read=await h.store.queryExploration(h.access,{op:'graph_overview'})
  assert.equal((read.value as any).phase,'planner')
 })
+test('each new direction must name distinct goals in the same run before the batch is appended',async t=>{
+ const h=await setup(t,['Second condition']),data=h.store.openTask(h.access)
+ const goalIds=[...explorationState(data).nodes.values()].filter(n=>n.kind==='goal').map(n=>n.id)
+ const before=data.events.length
+ for(const ids of [undefined,[],[goalIds[0],goalIds[0]],['goal-foreign']]){
+   await assert.rejects(h.run({op:'add_intent',intents:[{summary:'Valid',goal_ids:goalIds},{summary:'Invalid',goal_ids:ids}]}),/goal/)
+   assert.equal(data.events.length,before)
+ }
+ const created=await h.run({op:'add_intent',summary:'Inspect both goals',goal_ids:goalIds})
+ const node=await h.store.queryExploration(h.access,{op:'node_detail',id:(created.ids as string[])[0]})
+ assert.deepEqual((node.value as {goal_ids:string[]}).goal_ids,goalIds)
+ h.access=await h.store.revise(h.access,{goal:'Another run'})
+ await assert.rejects(h.run({op:'add_intent',summary:'Retired goal',goal_ids:goalIds}),/another task\/run/)
+})
+
+test('the generation 2 journal retains its unlinked intent and running phase',async()=>{
+ const {validTaskEvent}=await import('../src/task-journal.ts')
+ const raw=await readFile(new URL('./fixtures/exploration-v2.jsonl',import.meta.url),'utf8')
+ const events=raw.trimEnd().split('\n').map(line=>JSON.parse(line))
+ const manifest=events[0].data.manifest
+ assert.equal(manifest.schemaVersion,2)
+ for(const event of events)assert.ok(validTaskEvent(event.type,event.data,manifest,undefined))
+ const data={manifest,events,dir:'',blocked:false,unhealthy:false,state:'active'} satisfies import('../src/task-store.ts').TaskData
+ const state=explorationState(data)
+ assert.equal(state.phase,'worker')
+ assert.equal(state.edges.some(e=>e.relation==='serves_goal'),false)
+})
+
 test('one semantic intent contains several durable attempts and requires result writeback',async t=>{
  const h=await setup(t),intent=await h.start()
  for(const action of ['click','select']){const id=await h.store.beginAttempt(h.access,action);await h.store.receipt(h.access,id,'executed')}
@@ -96,7 +124,7 @@ test('unknown write blocks bookkeeping completion without disabling owned reads'
  await assert.rejects(h.run({op:'finish_intent',state:'blocked',reason:'Uncertain write'}),/unknown write/)
  assert.equal((await h.store.queryExploration(h.access,{op:'graph_overview'})).contextVersion,h.store.openTask(h.access).events.length)
 })
-test('generation 2 recovery preserves phase, facts and source checks without replay',async t=>{
+test('generation 3 recovery preserves phase, facts and source checks without replay',async t=>{
  const h=await setup(t);await h.start();const ref=await h.observe(),check=await h.checked(ref);await h.record(ref,check)
  const before=await readFile(join(h.store.openTask(h.access).dir,'basic_law_index/events.jsonl'))
  await h.store.close()
@@ -191,7 +219,7 @@ test('exact snapshot anchors participate in resource neighbors and exploration c
  assert.equal((overview.value as {assetCoverage:{denominator:number}}).assetCoverage.denominator,1,'checks and evidence stay outside exploration coverage')
 })
 
-for(const terminal of ['completed','cancelled','handed_off'])test(`generation 2 ${terminal} cannot be revised or overwritten, including after recovery`,async t=>{
+for(const terminal of ['completed','cancelled','handed_off'])test(`generation 3 ${terminal} cannot be revised or overwritten, including after recovery`,async t=>{
  const h=await setup(t)
  if(terminal==='completed'){
   await h.start();const ref=await h.observe(),check=await h.checked(ref),fact=await h.record(ref,check);await h.run({op:'finish_intent'})
@@ -221,7 +249,7 @@ test('recovery retains a terminal prefix and diagnoses a hash-valid resurrection
  const h=await setup(t);await h.store.end(h.access,'cancelled')
  const data=h.store.openTask(h.access),last=data.events.at(-1)!,path=join(data.dir,'basic_law_index/events.jsonl')
  const {createHash,randomUUID}=await import('node:crypto')
- const unsigned={schemaVersion:2,seq:last.seq+1,prev:last.hash,type:'revise',data:{manifest:{...data.manifest,scope:{...data.manifest.scope,scopeRevision:2},runId:'run-'+randomUUID()}}}
+ const unsigned={schemaVersion:data.manifest.schemaVersion,seq:last.seq+1,prev:last.hash,type:'revise',data:{manifest:{...data.manifest,scope:{...data.manifest.scope,scopeRevision:2},runId:'run-'+randomUUID()}}}
  const bytes=Buffer.concat([await readFile(path),Buffer.from(JSON.stringify({...unsigned,hash:createHash('sha256').update(JSON.stringify(unsigned)).digest('hex')})+'\n')])
  await writeFile(path,bytes);await h.store.close()
  const restored=new TaskStore(h.root,{name:'test',home:join(h.root,'home')},1000);t.after(()=>restored.close())
@@ -238,7 +266,7 @@ test('normal tools replay a lost completion acknowledgement without reacquiring 
   const result=await h.tool('a','browser_act',{action:'explore',explore,requestId:'request-'+(++request),expectedVersion:data.events.length}) as any
   assert.equal(result.ok,true,JSON.stringify(result));return result.value
  }
- await run({op:'add_intent',summary:'Inspect result'});await run({op:'claim_intent'})
+ await run({op:'add_intent',goal_ids:[[...explorationState(data).nodes.values()].find(n=>n.kind==='goal')!.id],summary:'Inspect result'});await run({op:'claim_intent'})
  const ref=await store.asset(access,'page',{contextOnly:false,result:'ok'},'host',{persistOriginal:true})
  const check=await run({op:'check_evidence',assertion:{op:'equals',left:{ref,path:['result']},right:{value:'ok'}}})
  const fact=await run({op:'record_fact',summary:'Observed result',confidence:'observed',evidence_refs:[ref],check_refs:[check.check_ref]})
@@ -303,7 +331,7 @@ test('semantic append and recovery reject missing and foreign endpoints at the v
  }
  assert.deepEqual(await readFile(path),before)
  const {createHash}=await import('node:crypto'),last=data.events.at(-1)!
- const unsigned={schemaVersion:2,seq:last.seq+1,prev:last.hash,type:'exploration',data:{...base,changes:{...base.changes,edges:[{id:'bad',from:intent.id,to:'asset-missing',relation:'yields'}]}}}
+ const unsigned={schemaVersion:data.manifest.schemaVersion,seq:last.seq+1,prev:last.hash,type:'exploration',data:{...base,changes:{...base.changes,edges:[{id:'bad',from:intent.id,to:'asset-missing',relation:'yields'}]}}}
  const bytes=Buffer.concat([before,Buffer.from(JSON.stringify({...unsigned,hash:createHash('sha256').update(JSON.stringify(unsigned)).digest('hex')})+'\n')]);await writeFile(path,bytes);await h.store.close()
  const restored=new TaskStore(h.root,{name:'test',home:join(h.root,'home')},1000);t.after(()=>restored.close())
  const recovered=restored.openTask(await restored.forSession('owner'))

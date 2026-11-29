@@ -245,7 +245,7 @@ async function main(){
    assert.ok(expectList(JSON.parse(expectString(details.text))).every(c=>expectRecord(c).status!=='passed'))
    checks.push('changed bytes with fixed reported metadata invalidate Host proof and stale graph','fact detail independently rechecks evidence')
   }finally{await store.close();await detachEvidence();await evidenceGraph.close()}
-  // Exercise generation 2 through the mounted Windows Host tool runtime.
+  // Exercise generation 3 through the mounted Windows Host tool runtime.
   const genericFacts:string[]=[]
   for(const suffix of ['one','two']){
    const sessionId='generic-'+suffix,instanceId='generic-panel-'+suffix,agent={id:sessionId}
@@ -257,7 +257,8 @@ async function main(){
    const tool=async(name:string,args:Record<string,unknown>)=>expectRecord(expectOk(await present(context.tools.get(name)).execute(args,exec)))
    let request=0
    const explore=async(command:Record<string,unknown>)=>{const summary=await tool('browser_observe',{view:'task'});return tool('browser_act',{action:'explore',explore:command,requestId:'windows-'+(++request),expectedVersion:summary.contextVersion})}
-   await explore({op:'add_intent',summary:'Inspect the actual synthetic outcome'})
+   const goals=await tool('browser_observe',{view:'task',query:{op:'list_goals'}})
+   await explore({op:'add_intent',goal_ids:[expectRecord(expectList(expectRecord(goals.value).items)[0]).id],summary:'Inspect the actual synthetic outcome'})
    await explore({op:'claim_intent'})
    const observing=present(context.tools.get('browser_observe')).execute({view:'table'},exec)
    const polled=await post('poll',{instanceId,connectionGeneration:1,sessionId,pages:[page]}),command=polled.commands[0]
@@ -276,7 +277,7 @@ async function main(){
    assert.ok(expectString(detail.text).includes('fact'))
    if(suffix==='two')assert.equal(expectFailure(await present(context.tools.get('browser_observe')).execute({view:'task',query:{op:'node_detail',id:genericFacts[0]}},exec)).code,'task_not_bound')
   }
-  checks.push('Windows generation-2 goals/intents/facts and source-backed assertions through mounted tools','Windows completion revokes control and remains readable without claiming trusted business verdict','Windows generation-2 semantic and resource isolation')
+  checks.push('Windows generation-3 goals/intents/facts and source-backed assertions through mounted tools','Windows completion revokes control and remains readable without claiming trusted business verdict','Windows generation-3 semantic and resource isolation')
   await mounted.dispose()
   assert.equal(registeredTools(context.tools).filter(row => row.name.startsWith('browser_')).length, 0)
   await context.fiber.dispose()

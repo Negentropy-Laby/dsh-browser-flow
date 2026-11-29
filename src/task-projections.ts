@@ -5,6 +5,14 @@ import { eventResourceDescriptor } from './task-resources.ts'
 import {record} from './graph/protocol.ts'
 import { validRunScope } from './task-scope.ts'
 
+export function constraintSources(task: import('./task-store.ts').TaskData) {
+  return {
+    dispatch: {owner:'host', origins:task.manifest.origins, checks:['session_and_run','page_identity','task_scope','human_wait','pending_or_unknown_write']},
+    conditions: {owner:'host', evidence:'check_evidence', trustedCriteria:taskFacts(task).criteria.filter(c=>c.source==='code_verified').map(c=>c.id)},
+    hints: {owner:'agent', text:task.manifest.constraints},
+  }
+}
+
 /** @param {import('./task-store.ts').TaskData} task - opened task. @param {import('./graph/protocol.ts').GraphConfig} config - resolved graph limits. @returns {import('./graph/protocol.ts').GraphInput} safe replay input without original assets or physical paths. */
 export function graphInput(task: import('./task-store.ts').TaskData,config: import('./graph/protocol.ts').GraphConfig) : import('./graph/protocol.ts').GraphInput {
   const run={...task.manifest.scope,runId:task.manifest.runId,workflowRef:task.manifest.workflowRef},facts=taskFacts(task)
@@ -43,7 +51,7 @@ export function taskView(task: import('./task-store.ts').TaskData,budget: number
   if(technical.assets!==undefined)technical.assets=pageAssets(technical.assets)
   if(selection.recentAssets!==undefined)selection.recentAssets=pageAssets(selection.recentAssets)
   const history=task.events.filter(event=>['waiting','wait_requested','wait_resolved'].includes(event.type)).slice(-4).map(event=>({sourceSeq:event.seq,type:event.type}))
-  const value={basic_law_index:{events:task.events.length,healthy:!task.unhealthy,recent:sources},procedural_law_index:{...procedural,goal:{text:task.manifest.goal,source:'user_declared'},constraints:task.manifest.constraints,criteria:facts.criteria,waiting:waiting?[waiting]:[],historicalWaiting:history},technical_law_index:technical,knowledge_graph:graph,active_context:{...selection,...active,complete:!!derived&&selection.complete===true}}
+  const value={basic_law_index:{events:task.events.length,healthy:!task.unhealthy,recent:sources},procedural_law_index:{...procedural,goal:{text:task.manifest.goal,source:'user_declared'},constraints:task.manifest.constraints,...(task.manifest.schemaVersion===3?{constraintSources:constraintSources(task)}:{}),criteria:facts.criteria,waiting:waiting?[waiting]:[],historicalWaiting:history},technical_law_index:technical,knowledge_graph:graph,active_context:{...selection,...active,complete:!!derived&&selection.complete===true}}
   if(JSON.stringify(value).length<=budget)return value
   return {basic_law_index:{events:task.events.length,healthy:!task.unhealthy},procedural_law_index:{details:'goal',criteriaRef:'criteria'},technical_law_index:{details:'graph'},knowledge_graph:{details:'graph',views:graph.views,digestCount:graph.digestCount??0},active_context:{...active,goal:active.goal.slice(0,40),waiting:waiting?{...waiting,reason:waiting.reason.slice(0,80),resumeCondition:waiting.resumeCondition.slice(0,80)}:null,sources:[],unmetCriteria:active.unmetCriteria.slice(0,2),unmetCount:active.unmetCriteria.length,unknownOutcomes:unknown.slice(0,2),unknownCount:unknown.length,evidenceIssues:active.evidenceIssues.slice(0,2),evidenceIssueCount:active.evidenceIssues.length,truncated:true,complete:false}}
 }

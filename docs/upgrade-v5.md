@@ -51,3 +51,7 @@ Historical qualification records describe their named candidate. Verify this
 candidate's local tests and, separately, the actual Host/Desktop and business
 environment. See [testing](testing.md), [workflow](workflow.md) and the
 [architecture contract](plugin-level-control.md).
+
+### Exploration journals
+
+New generic tasks use generation 3. Supply goal_ids from list_goals on every add_intent item. Open existing generation 2 tasks with their original direction format. Generation 1 local workflows retain their recorded behavior. An older Host cannot write generation 3 journals. Reload the matched Host and Client.
