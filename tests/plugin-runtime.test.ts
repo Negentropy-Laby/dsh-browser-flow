@@ -231,3 +231,34 @@ test('a late observer cleanup cannot overwrite a different run',{timeout:5000},a
   assert.equal(runtime.snapshot('session-1').task?.task.runId,nextTask.task.runId)
   assert.equal(runtime.snapshot('session-1').cleanupError,undefined)
 })
+
+test('a rejected revision releases only its own pause after a fresh confirmation of the same run',async t=>{
+  const guest=runtimeGuest(),original=runtimeReply(runtimeBinding)
+  const validation={ok:false,error:{code:'invalid_request',message:'duplicate origins'}}
+  let operation='reject',next=original
+  const readback=runtimeDeferred<unknown>(),entered=runtimeDeferred<void>()
+  const runtime=createBrowserRuntime({carrier:{protocolVersion:1},pageCode:runtimePrograms,elements:()=>[guest.element],pollIntervalMs:60000,
+    transport:async(route,body)=>{
+      if(route===ROUTES.poll)return next
+      if(route!==ROUTES.task)return {ok:true,value:{}}
+      if(body.taskOperation==='open'){if(operation==='delay'){entered.resolve();return readback.promise}return {ok:true,value:runtimeTask}}
+      if(body.taskOperation==='cancel')return {ok:false,error:{code:'connection_lost',message:'outcome unknown'}}
+      if(operation==='unknown')throw Error('lost revision response')
+      return validation
+    }})
+  t.after(()=>runtime.stop());runtime.start();await runtime.refresh()
+  const revise=()=>runtime.task('session-1','revise',{task:TASK,spec:{origins:['https://one.test','https://one.test']}})
+  assert.equal((await revise()).error?.code,'invalid_request')
+  assert.equal(runtime.snapshot('session-1').stopped,false)
+  assert.equal(runtime.snapshot('session-1').binding,undefined)
+  next=runtimeReply({...runtimeBinding,controlLeaseId:'fresh'},[runtimeCommand('fresh-read',0,{leaseId:'fresh'})])
+  await runtime.refresh()
+  assert.ok(guest.state.programs.includes('observe'))
+  operation='delay'
+  const changing=revise();await entered.promise
+  await runtime.task('session-1','cancel',{task:TASK})
+  readback.resolve({ok:true,value:runtimeTask});await changing
+  assert.equal(runtime.snapshot('session-1').stopped,true)
+  operation='unknown';await revise();await runtime.refresh()
+  assert.equal(runtime.snapshot('session-1').binding,undefined)
+})
