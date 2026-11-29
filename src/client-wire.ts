@@ -4,14 +4,15 @@ import type {PageOperation} from './clientcore.ts'
 import {validRunScope,type RunScope} from './task-scope.ts'
 import type {PagePolicy} from './page/input.ts'
 
-export interface PanelError {code:string;message:string}
+export interface PageChoice {pageId:string;title:string;url:string}
+export interface PanelError {code:string;message:string;pages?:PageChoice[]}
 export interface TaskSummary extends Record<string,unknown> {
   fileMode?:import('./task-scope.ts').FileMode;task:RunScope;state:string;goal:string;adapter:string;writeBlocked:boolean;origins:string[];contextVersion?:number
   active_context?:{waiting?:{id:string;reason:string;resumeCondition:string}|null}
 }
 export interface DefinitionOption {id:string;workflows:{id:string;description:string}[]}
 export interface AgentSummary {id:string;instance:string;boundLeaseCount?:number;controlLeaseIds?:string[]}
-export interface FilePreview {fileGrantId:string;path:string;sha256:string;bytes:number;rows:number;kind:string;confirmed?:boolean}
+export interface FilePreview {pageId?:string;fileGrantId:string;path:string;sha256:string;bytes:number;rows:number;kind:string;confirmed?:boolean}
 /** Host-issued execution identity, established automatically for a browser operation. */
 export interface BrowserBinding {
   task:RunScope;controlLeaseId:string;lease:string;partition:string;tabId:string;documentToken:string
@@ -53,9 +54,15 @@ export function isFilePreview(value:unknown):value is FilePreview {
 export function decodePanelReply(raw:unknown):PanelReply {
   const invalid:PanelReply={ok:false,error:{code:'protocol_violation',message:'Host response fields are invalid; reload the paired Host and Client'}}
   if(!isRecord(raw))return invalid
-  if(raw.ok!==true)return isRecord(raw.error)&&typeof raw.error.code==='string'&&typeof raw.error.message==='string'?{ok:false,error:{code:raw.error.code,message:raw.error.message}}:invalid
+  if(raw.ok!==true){
+    if(!isRecord(raw.error)||typeof raw.error.code!=='string'||typeof raw.error.message!=='string')return invalid
+    const {code,message,details}=raw.error
+    const choices=code==='page_ambiguous'&&isRecord(details)?details.pages:undefined
+    if(choices!==undefined&&(!Array.isArray(choices)||!choices.every(p=>isRecord(p)&&typeof p.pageId==='string'&&typeof p.title==='string'&&typeof p.url==='string')))return invalid
+    return {ok:false,error:{code,message,...(Array.isArray(choices)?{pages:choices.map(({pageId,title,url})=>({pageId,title,url}))}:{})}}
+  }
   const value=raw.value
-  if(!isRecord(value))return invalid
+  if(!isRecord(value)||value.pageId!==undefined&&typeof value.pageId!=='string')return invalid
   for(const key of ['protocolVersion','generation','epoch','nextSequence'])if(value[key]!==undefined&&(typeof value[key]!=='number'||!Number.isSafeInteger(value[key])))return invalid
   for(const key of ['controlLeaseId','documentToken'])if(value[key]!==undefined&&typeof value[key]!=='string')return invalid
   for(const key of ['dropped','controls','origins'])if(value[key]!==undefined&&!strings(value[key]))return invalid

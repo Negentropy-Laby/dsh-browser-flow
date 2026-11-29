@@ -27,3 +27,9 @@ test('optional panel fields keep their declared JSON types',()=>{
   assert.equal(isFilePreview({...preview,confirmed:true}),true)
   for(const patch of [{path:''},{kind:'unknown'},{rows:-1},{bytes:0.5},{sha256:'incomplete'}])assert.equal(isFilePreview({...preview,...patch}),false)
 })
+
+test('passes only the Host page choices from a file-target ambiguity to the panel',()=>{
+ const page={pageId:'second',title:'Second page',url:'https://example.test'}
+ const result=decodePanelReply({ok:false,error:{code:'page_ambiguous',message:'Select a page',details:{pages:[{...page,privateField:true}]}}})
+ assert.deepEqual(result.error?.pages,[page])
+})

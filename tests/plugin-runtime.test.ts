@@ -338,3 +338,20 @@ test('cancel reaches the Host while the first discovery is still waiting',async 
   assert.equal((await runtime.task('session-1','cancel',{task:TASK})).ok,true)
   assert.deepEqual(sent,[ROUTES.task])
 })
+
+test('late Desktop support discovers the guest without granting activation to reads',async t=>{
+  const guest=runtimeGuest(),carrier={protocolVersion:0},gestures:boolean[]=[]
+  const execute=guest.element.executeJavaScript.bind(guest.element)
+  guest.element.executeJavaScript=(source,gesture)=>{gestures.push(gesture===true);return execute(source,gesture)}
+  let polls=0
+  const runtime=createBrowserRuntime({carrier,pageCode:runtimePrograms,elements:()=>[guest.element],sessionIds:()=>['inactive'],
+    transport:async route=>{if(route===ROUTES.poll)polls++;return runtimeReply(runtimeBinding,[runtimeCommand('read',0)])}})
+  t.after(()=>runtime.stop())
+  runtime.start();await runtime.refresh()
+  assert.equal(polls,0)
+  carrier.protocolVersion=1
+  await runtime.refresh()
+  assert.equal(polls,1)
+  assert.ok(gestures.length>=3)
+  assert.ok(gestures.every(value=>!value))
+})

@@ -125,6 +125,7 @@ tasks: TaskStore;
 importFiles: ImportFiles;
 genericFiles: GenericFiles;
 private fileGrants:FileGrantCollection;
+private definitionMenu?:{at:number;items:{id:string;workflows:{id:string;description:string}[]}[]}
 private taskTransitions=new Map<string,number>();
 instanceTokens: WeakMap<object, string>;
 now: typeof monotonicNow;
@@ -825,8 +826,11 @@ closing: Promise<void> | undefined;
     const binding=this.panelBinding(instanceId,connectionGeneration,sessionId)
     const taken = binding ? this.state.takeCommands(instanceId, connectionGeneration, this.config) : success({commands:[],dropped:[]})
     if (!taken.ok) return Response.json(taken, { status: 409 })
+    if(!this.definitionMenu||this.now()-this.definitionMenu.at>=this.config.pollWaitMs){
+      this.definitionMenu={at:this.now(),items:listDefinitions(this.tasks.root).map(item=>({id:item.definition.id,workflows:item.definition.workflows.map(row=>({id:row.id,description:row.description}))}))}
+    }
     return Response.json(success({ task:summary,
-      definitions:listDefinitions(this.tasks.root).map(item=>({id:item.definition.id,workflows:item.definition.workflows.map(row=>({id:row.id,description:row.description}))})),
+      definitions:this.definitionMenu.items,
       protocolVersion:PROTOCOL_VERSION,commands: taken.value.commands, dropped: taken.value.dropped, agent, binding }))
   }
 
@@ -980,7 +984,7 @@ closing: Promise<void> | undefined;
         }
         this.assertCurrent(caller,access,held,stamp)
       }finally{await this.tasks.receipt(access,attempt,'not_dispatched')}
-      return Response.json(success(preview as Record<string,unknown>))
+      return Response.json(success({...preview as Record<string,unknown>,pageId:held.lease,binding:this.panelBinding(held.connectionInstanceId,held.connectionGeneration,sessionId)}))
     }catch(error){
       if(error instanceof TaskError)return Response.json(this.taskFailure(error),{status:409})
       const reason=error instanceof Error&&/^[a-z][a-z0-9-]{0,100}$/.test(error.message)?error.message:'file-preparation-failed'

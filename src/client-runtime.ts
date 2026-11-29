@@ -34,7 +34,7 @@ interface RuntimeBinding extends BrowserBinding {element:GuestElement;url:string
 interface RuntimeSession {
   instanceId:string;generation:number;view:BrowserRuntimeSnapshot;bound?:RuntimeBinding
   listeners:Set<(value:BrowserRuntimeSnapshot)=>void>;stoppedRuns:Set<string>
-  operations:number; revising:boolean; announced:boolean; controller:AbortController; lostConnection:boolean;mutationVersion:number;cleanupVersion:number;polling?:Promise<void>
+  operations:number; revising:boolean; announced:boolean; controller:AbortController; lostConnection:boolean;mutationVersion:number;polling?:Promise<void>
 }
 export interface BrowserRuntimeOptions {
   core?:ClientHelpers;pageCode?:PagePrograms;carrier?:object
@@ -63,10 +63,9 @@ function untilAborted<T>(work:Promise<T>,signal?:AbortSignal):Promise<T> {
 /** No timers, network requests or DOM changes occur until the owning plugin starts it. */
 export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRuntime {
   const core=options.core??CORE,pageCode=options.pageCode??PAGE_CODE,now=options.now??(()=>performance.now())
-  const carrier=options.carrier??(globalThis as typeof globalThis&{dshDesktop?:object}).dshDesktop
-  const supported=core.hostSupportsPageControl(carrier),sessions=new Map<string,RuntimeSession>()
+  const supported=()=>core.hostSupportsPageControl(options.carrier??(globalThis as typeof globalThis&{dshDesktop?:object}).dshDesktop)
+  const sessions=new Map<string,RuntimeSession>(),probing=new WeakSet<GuestElement>()
   const elements=options.elements??(()=>typeof document==='undefined'?[]:[...document.querySelectorAll<GuestElement>(core.WEBVIEW_SELECTOR)])
-  const sessionIds=options.sessionIds??(()=>typeof document==='undefined'?[]:[...document.querySelectorAll('[data-sidebar-right-session]')].map(e=>e.getAttribute('data-sidebar-right-session')??'').filter(Boolean))
   // Only unconfirmed stops survive removal of a Session's DOM and transport.
   const retiredStops=new Map<string,Set<string>>()
   let running=false,lifecycle=0,timer:ReturnType<typeof setInterval>|undefined
@@ -85,8 +84,8 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
       if(globalThis.crypto?.getRandomValues)globalThis.crypto.getRandomValues(bytes)
       else for(let i=0;i<bytes.length;i++)bytes[i]=Math.floor(Math.random()*256)
       row={instanceId:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),generation:1,
-        view:{sessionId,supported,connected:false,liveAgent:false,pages:[],definitions:[],stopped:false},
-        listeners:new Set(),stoppedRuns:retiredStops.get(sessionId)??new Set(),operations:0,revising:false,announced:false,controller:new AbortController(),lostConnection:false,mutationVersion:0,cleanupVersion:0}
+        view:{sessionId,supported:supported(),connected:false,liveAgent:false,pages:[],definitions:[],stopped:false},
+        listeners:new Set(),stoppedRuns:retiredStops.get(sessionId)??new Set(),operations:0,revising:false,announced:false,controller:new AbortController(),lostConnection:false,mutationVersion:0}
       retiredStops.delete(sessionId)
       sessions.set(sessionId,row)
     }
@@ -108,13 +107,13 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   }
   const disposeObserver=(row:RuntimeSession,binding:RuntimeBinding|undefined)=>{
     if(!binding?.importOwner||!pageCode.import||!binding.element.isConnected)return
-    const life=lifecycle,version=++row.cleanupVersion
+    const life=lifecycle
     const report=(failed:boolean)=>{
-      if(lifecycle!==life||row.cleanupVersion!==version||row.bound&&row.bound!==binding||!row.view.task||!sameRunScope(row.view.task.task,binding.task))return
-      publish(row,{cleanupError:failed?{code:'observer_cleanup_failed',message:'Page observer cleanup is unconfirmed; the task cannot be treated as fully verified.'}:undefined})
+      if(!failed||lifecycle!==life||!row.view.task||!sameRunScope(row.view.task.task,binding.task))return
+      publish(row,{cleanupError:{code:'observer_cleanup_failed',message:'Page observer cleanup is unconfirmed; the task cannot be treated as fully verified.'}})
     }
     try{
-      void binding.element.executeJavaScript(pageCode.import({mode:'dispose',owner:binding.importOwner}),true).then(value=>{
+      void binding.element.executeJavaScript(pageCode.import({mode:'dispose',owner:binding.importOwner}),false).then(value=>{
         report(!isRecord(value)||value.ok!==true||!isRecord(value.value)||value.value.cleanupFailed===true)
       },()=>report(true))
     }catch{report(true)}
@@ -129,8 +128,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   }
   const pageGroups=()=>{
     const groups=new Map<string,GuestElement[]>()
-    for(const id of sessionIds())if(id&&id.length<=200)groups.set(id,[])
-    if(supported)for(const element of elements()){
+    if(supported())for(const element of elements()){
       const id=core.identityOf(element)
       if(!element.isConnected||!id.lease||!id.sessionId||id.sessionId.length>200)continue
       const group=groups.get(id.sessionId)
@@ -146,12 +144,19 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
       const identity=core.identityOf(element)
       if(!element.isConnected||identity.sessionId!==row.view.sessionId||!identity.lease)continue
       let probe:unknown
-      try{probe=await element.executeJavaScript(pageCode.identity,true)}catch{continue}
+      if(probing.has(element))continue
+      probing.add(element)
+      try{
+        const read=element.executeJavaScript(pageCode.identity,false).finally(()=>probing.delete(element))
+        probe=await untilAborted(read,AbortSignal.any([row.controller.signal,AbortSignal.timeout(POLL_INTERVAL_MS)]))
+      }catch{continue}
       if(!current(row,life,generation))break
       if(!isRecord(probe)||probe.ok!==true||!isRecord(probe.value)||typeof probe.value.url!=='string'||typeof probe.value.title!=='string'||typeof probe.value.documentToken!=='string')continue
+      if(!probe.value.url||probe.value.url.length>4000||!probe.value.documentToken||probe.value.documentToken.length>200)continue
       const after=core.identityOf(element)
       if(!element.isConnected||after.sessionId!==identity.sessionId||after.lease!==identity.lease||after.partition!==identity.partition)continue
-      pages.push({...identity,url:probe.value.url,title:probe.value.title,documentToken:probe.value.documentToken})
+      if(pages.length>=200)break
+      pages.push({...identity,url:probe.value.url,title:probe.value.title.slice(0,4000),documentToken:probe.value.documentToken})
     }
     return pages
   }
@@ -188,7 +193,8 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     const remaining=()=>typeof command.budgetMs==='number'?command.budgetMs-(now()-batchReceivedAt):undefined
     if((remaining()??1)<=0)return {outcome:'dropped',error:{code:'deadline_exceeded',message:'the command expired before execution'}}
     let live:unknown
-    try{live=await element.executeJavaScript(pageCode.identity,true)}catch(error){return core.classifyThrow(error)}
+    const commandSignal=AbortSignal.any([row.controller.signal,AbortSignal.timeout(Math.max(1,Math.ceil(remaining()??15_000)))])
+    try{live=await untilAborted(element.executeJavaScript(pageCode.identity,false),commandSignal)}catch{return {outcome:'failed',error:{code:'page_unavailable',message:'Could not verify the document before dispatch.'}}}
     if(!stillCurrent())return {outcome:'failed',error:{code:'revoked',message:'the task or page binding changed before execution'}}
     if(elementFor(row,binding.lease,binding.partition)!==element||!element.isConnected){await invalidate(row,binding,undefined,'page_replaced');return {outcome:'failed',error:{code:'page_replaced',message:'the page was replaced; observe again'}}}
     if(!isRecord(live)||live.ok!==true||!isRecord(live.value)||typeof live.value.url!=='string'||typeof live.value.documentToken!=='string')return {outcome:'failed',error:{code:'page_unavailable',message:'the current document could not be read'}}
@@ -213,7 +219,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     let source:string
     try{source=core.programFor(pageCode,op)}catch{return {outcome:'failed',error:{code:'unsupported',message:'this page operation is unavailable'}}}
     if(!stillCurrent())return {outcome:'failed',error:{code:'revoked',message:'the task stopped before page execution'}}
-    try{return core.classifyResult(await element.executeJavaScript(source,true))}catch(error){return core.classifyThrow(error)}
+    try{return core.classifyResult(await untilAborted(element.executeJavaScript(source,op.kind==='act'),commandSignal))}catch(error){return core.classifyThrow(error)}
   }
   const pollSession=(row:RuntimeSession,guests:GuestElement[]):Promise<void>=>{
     if(row.polling)return row.polling
@@ -225,7 +231,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
       try{
         const pages=await discover(row,guests,life,generation)
         if(!current(row,life,generation))return
-        publish(row,{pages})
+        publish(row,{pages,supported:supported()})
         const held=row.bound
         if(held){
           const live=row.view.pages.find(page=>page.lease===held.lease&&page.partition===held.partition)
@@ -345,7 +351,10 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
         const changedScope=!!row.view.task&&!sameRunScope(row.view.task.task,reply.value.task)
         publish(row,{task:reply.value,...(changedScope?{cleanupError:undefined}:{}),stopped:isStopped(row,reply.value.task)})
       }
-      if(reply.ok&&route===ROUTES.files)void ensureSession(sessionId)
+      if(reply.ok&&route===ROUTES.files){
+        if(mutationVersion===row.mutationVersion&&reply.value.binding)adoptBinding(row,reply.value.binding)
+        void ensureSession(sessionId)
+      }
       return reply
     }catch{return runtimeError('connection_lost','the Host connection is unavailable')}
   }

@@ -6,7 +6,7 @@ import type {RunScope} from './task-scope.ts'
 import {sameRunScope} from './task-scope.ts'
 
 export interface TaskForm {goal:string;origins:string;definitionId:string;workflowRef:string}
-export interface FileForm {path:string;kind:string;unitId:string;legalIdentity:string;firstRow:string;lastRow:string}
+export interface FileForm {pageId?:string;path:string;kind:string;unitId:string;legalIdentity:string;firstRow:string;lastRow:string}
 export type TaskOperation='create'|'open'|'revise'|'cancel'|'finish'|'resume'
 export interface PanelViewModel {
  sessionId:string;supported:boolean;connected:boolean;liveAgent:boolean;agent?:AgentSummary;error?:PanelError
@@ -65,6 +65,8 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
  const genericFile=task?.fileMode==='generic'
  const canFile=(task?.fileMode==='legacy_import'||genericFile)&&canProvide
  const filePanel=canFile?h('section',{'data-browser-flow-import':'',className:'bf-section'},h('h4',null,t(genericFile?'genericFileTitle':'importTitle')),h('p',{className:'bf-secondary'},t(genericFile?'genericFileHint':'importHint')),
+  m.error?.pages?.length?field('pageId',t('filePage'),h('select',{'data-browser-flow-input':'file-page',value:m.fileForm.pageId??'',disabled:m.busy,onChange:(e:{target:HTMLSelectElement})=>a.changeFile('pageId',e.target.value)},
+    h('option',{value:''},t('choosePage')),...m.error.pages.map(p=>h('option',{key:p.pageId,value:p.pageId},p.title+' · '+p.url)))):null,
   field('path',t(genericFile?'genericFilePath':'file_path'),ui.input({'data-browser-flow-input':'path',value:m.fileForm.path,disabled:m.busy,onChange:e=>a.changeFile('path',e.target.value),autoComplete:'off'})),
   ...(!genericFile?[field('kind',t('file_kind'),h('select',{'data-browser-flow-input':'kind',value:m.fileForm.kind,disabled:m.busy,onChange:(e:{target:HTMLSelectElement})=>a.changeFile('kind',e.target.value)},...['add','modify','reduce'].map(kind=>h('option',{key:kind,value:kind},t('file_'+kind))))),
   ...(['unitId','legalIdentity'] as const).map(key=>field(key,t('file_'+key),ui.input({'data-browser-flow-input':key,value:m.fileForm[key],disabled:m.busy,onChange:e=>a.changeFile(key,e.target.value),autoComplete:'off'}))),

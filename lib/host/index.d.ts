@@ -73,6 +73,7 @@ export declare class BrowserFlowService {
     importFiles: ImportFiles;
     genericFiles: GenericFiles;
     private fileGrants;
+    private definitionMenu?;
     private taskTransitions;
     instanceTokens: WeakMap<object, string>;
     now: typeof monotonicNow;
