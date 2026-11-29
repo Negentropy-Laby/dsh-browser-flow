@@ -741,6 +741,18 @@ export declare class BrowserFlowService {
     } | {
         ok: true;
         value: {
+            sessionId: string;
+            pages: {
+                pageId: string;
+                title: string;
+                url: string;
+            }[];
+            currentPageId: null;
+            bindingMode: string;
+        };
+    } | {
+        ok: true;
+        value: {
             fileGrant?: {
                 fileGrantId?: string | undefined;
                 assetRef?: string | undefined;

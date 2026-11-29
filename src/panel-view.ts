@@ -6,18 +6,20 @@ import type {RunScope} from './task-scope.ts'
 import type {TaskBindingState,TaskProposalView} from './protocol.ts'
 import {sameRunScope} from './task-scope.ts'
 
+export interface ProposalDraft {proposalId:string;goal:string;origins:string[];criteria:string[];constraints:string[]}
+export type ProposalAction='confirm'|'dismiss'|'check'|'edit'|'save'|'cancel-edit'
 export interface TaskForm {goal:string;origins:string;definitionId:string;workflowRef:string}
 export interface FileForm {pageId?:string;path:string;kind:string;unitId:string;legalIdentity:string;firstRow:string;lastRow:string}
 export type TaskOperation='create'|'open'|'revise'|'cancel'|'finish'|'resume'
 export interface PanelViewModel {
  sessionId:string;supported:boolean;connected:boolean;liveAgent:boolean;agent?:AgentSummary;error?:PanelError
  task?:TaskSummary;pages:DiscoveredPage[];boundPage?:string;stopped?:boolean;busy:boolean;pending?:string
- taskProposal?:TaskProposalView|null;taskBinding?:TaskBindingState
+ proposalDraft?:ProposalDraft;taskProposal?:TaskProposalView|null;taskBinding?:TaskBindingState
  taskForm:TaskForm;fileForm:FileForm;filePreview?:FilePreview;definitions:DefinitionOption[];userInput:string
  editing?:RunScope;moreOpen:boolean;detailsOpen:boolean;pageDetails:string[];errors:Record<string,string>
 }
 export interface PanelViewActions {
- task(operation:TaskOperation):void;stop():void;proposal(operation:'confirm'|'dismiss'|'check'):void
+ task(operation:TaskOperation):void;stop():void;proposal(operation:ProposalAction,proposalId:string):void;changeProposal(draft:ProposalDraft):void
  edit():void;cancelEdit():void;reloadDraft():void;toggleMore():void;toggleDetails():void;togglePage(lease:string):void
  changeTask(key:keyof TaskForm,value:string):void;changeFile(key:keyof FileForm,value:string):void;changeUserInput(value:string):void
  file(operation:'prepare'|'confirm'):void
@@ -31,12 +33,36 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
  const unavailable=m.taskBinding==='unavailable',proposal=task?undefined:m.taskProposal
  const canProvide=!!task&&['active','awaiting_user'].includes(task.state)&&!task.writeBlocked&&!m.stopped
  const editable=!!task&&activeTaskState(task.state)&&!task.writeBlocked&&!m.stopped,stale=!!task&&!!m.editing&&!sameRunScope(m.editing,task.task)
- const actionLabels:Record<string,string>={'task-create':'createTask','task-open':'openTask','task-revise':'reviseTask','task-cancel':'cancelTask','task-finish':'finishTask','task-resume':'resumeTask','prepare-file':'prepareFile','stop-task':'stopTask','proposal-check':'proposalCheck','proposal-confirm':'proposalConfirm','proposal-dismiss':'proposalDismiss'}
+ const actionLabels:Record<string,string>={'task-create':'createTask','task-open':'openTask','task-revise':'reviseTask','task-cancel':'cancelTask','task-finish':'finishTask','task-resume':'resumeTask','prepare-file':'prepareFile','stop-task':'stopTask','proposal-edit':'editTask','proposal-save':'saveProposal','proposal-cancel-edit':'cancelEdit','proposal-check':'proposalCheck','proposal-confirm':'proposalConfirm','proposal-dismiss':'proposalDismiss'}
  const label=(key:string)=>m.pending===key?h('span',{className:'bf-status'},ui.dot('ongoing'),t('working')):t(actionLabels[key]??key)
  const action=(key:string,click:()=>void,disabled=false,primary=false)=>button({'data-browser-flow-action':key,onClick:click,disabled,'aria-busy':m.pending===key,variant:primary?'primary':'outline'},label(key))
  const canProposal=!!proposal&&proposal.state==='pending'&&m.connected&&m.liveAgent&&!unavailable
  const proposalNotice=proposal?(proposal.state==='pending'?t('proposalNotice'):proposal.state==='confirming'?t('proposalConfirmingNotice'):t('proposalFailedNotice')):undefined
- const proposalPanel=proposal?h('section',{'data-browser-flow-proposal':'',className:'bf-section'},h('div',{className:'bf-section-heading'},h('h4',null,t('proposalTitle')),ui.tag(proposal.state==='failed'?'danger':'warning',t(proposal.state==='failed'?'proposalFailed':proposal.state==='confirming'?'proposalConfirming':'stateProposal'))),h('p',{className:'bf-secondary'},proposalNotice),h('dl',{className:'bf-identities'},h('dt',null,t('proposalGoal')),h('dd',{className:'bf-selectable'},proposal.goal),h('dt',null,t('proposalOrigins')),h('dd',{className:'bf-selectable'},...proposal.origins.map((origin,index)=>h('div',{key:String(index)},origin))),h('dt',null,t('proposalExpires')),h('dd',null,proposal.expiresAt)),proposal.state==='failed'&&proposal.error?h('p',{className:'bf-field-error',role:'alert'},proposal.error.message):null,h('div',{className:'bf-actions'},proposal.state==='confirming'?action('proposal-check',()=>a.proposal('check'),!m.connected||m.busy,true):action('proposal-confirm',()=>a.proposal('confirm'),!canProposal||m.busy,true),action('proposal-dismiss',()=>a.proposal('dismiss'),m.busy||unavailable||proposal.state==='confirming'))):null
+ const draft=m.proposalDraft?.proposalId===proposal?.proposalId?m.proposalDraft:undefined
+ const listKeys=['criteria','origins','constraints'] as const
+ const fieldLabels={criteria:'proposalCriteria',origins:'proposalOrigins',constraints:'proposalConstraints'}
+ const proposalFields=proposal&&h('dl',{className:'bf-identities'},
+   h('dt',null,t('proposalGoal')),h('dd',null,proposal.goal),
+   ...listKeys.filter(key=>key==='origins'||proposal[key]?.length).map(key=>h('div',{key},
+     h('dt',null,t(fieldLabels[key])),h('dd',null,...(proposal[key]?.length?proposal[key]!.map((line,i)=>h('div',{key:i},line)):[t('sessionPages')])))),
+   h('dt',null,t('proposalExpires')),h('dd',null,proposal.expiresAt))
+ const editFields=draft&&h('div',{className:'bf-form'},h('label',null,t('proposalGoal'),
+   h('textarea',{value:draft.goal,maxLength:2000,onChange:(e:{target:{value:string}})=>a.changeProposal({...draft,goal:e.target.value})})),
+   ...listKeys.map(key=>h('fieldset',{key},h('legend',null,t(fieldLabels[key])),
+     ...draft[key].map((line,i)=>h('div',{key:i},h('textarea',{'aria-label':t(fieldLabels[key])+' '+(i+1),value:line,maxLength:key==='origins'?512:1000,onChange:(e:{target:{value:string}})=>a.changeProposal({...draft,[key]:draft[key].map((v,n)=>n===i?e.target.value:v)})}),
+       button({onClick:()=>a.changeProposal({...draft,[key]:draft[key].filter((_,n)=>n!==i)})},t('removeItem')))),
+     button({disabled:draft[key].length>=(key==='origins'?16:32),onClick:()=>a.changeProposal({...draft,[key]:[...draft[key],'']})},t('addItem')))))
+ const proposalPanel=proposal?h('section',{'data-browser-flow-proposal':'',className:'bf-section'},
+   h('h4',null,t('proposalTitle')),h('p',{className:'bf-secondary'},proposalNotice),draft?editFields:proposalFields,
+   proposal.error?h('p',{role:'alert'},proposal.error.message):null,
+   h('div',{className:'bf-actions'},draft?[
+     action('proposal-save',()=>a.proposal('save',proposal.proposalId),m.busy||!canProposal,true),
+     action('proposal-cancel-edit',()=>a.proposal('cancel-edit',proposal.proposalId),m.busy)
+   ]:proposal.state==='confirming'?action('proposal-check',()=>a.proposal('check',proposal.proposalId),!m.connected||m.busy,true):[
+     action('proposal-confirm',()=>a.proposal('confirm',proposal.proposalId),!canProposal||m.busy,true),
+     action('proposal-edit',()=>a.proposal('edit',proposal.proposalId),!canProposal||m.busy),
+     action('proposal-dismiss',()=>a.proposal('dismiss',proposal.proposalId),m.busy||unavailable)
+   ])):null
  const field=(name:string,title:string,control:unknown)=>h('label',null,h('span',null,title),control,m.errors[name]?h('span',{className:'bf-field-error',role:'alert'},m.errors[name]):null)
  const selected=m.definitions.find(d=>d.id===m.taskForm.definitionId)
  const taskForm=h('div',{className:'bf-form','data-browser-flow-task-form':'',onKeyDown:(event:{key:string;currentTarget:HTMLElement;preventDefault:()=>void})=>{
@@ -52,7 +78,7 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
   h('div',{className:'bf-section-heading'},h('h4',null,t('taskTitle')),task?ui.tag(known?.tone??'warning',t(known?.key??'stateUnknown')):unavailable?ui.tag('danger',t('stateUnavailable')):ui.tag('neutral',t('stateUnbound'))),
   task?h('div',{'data-browser-flow-task-identity':'',className:'bf-task-goal'},task.goal):unavailable?h('p',{className:'bf-notice bf-critical',role:'alert'},t('taskBindingUnavailable')):h('p',{className:'bf-secondary'},t('taskMissing')),
   proposalPanel,
-  !task||m.editing?taskForm:null,
+  !task&&!proposal||m.editing?taskForm:null,
   task?h('div',{className:'bf-actions'},action('editTask',m.editing?a.cancelEdit:a.edit,m.busy||!editable||!m.connected),h('div',{'data-browser-flow-disclosure':'task'},ui.disclosure({title:t('taskActions'),open:m.moreOpen,onToggle:a.toggleMore,children:h('div',{className:'bf-actions'},action('task-cancel',()=>a.task('cancel'),['cancelled','handed_off','completed'].includes(task.state)),action('task-finish',()=>a.task('finish'),['cancelled','handed_off','completed'].includes(task.state)))}))):null)
  const notices=h('div',{className:'bf-notices'},
   !m.supported?h('div',{role:'status',className:'bf-notice'},t('unsupportedHost')):null,

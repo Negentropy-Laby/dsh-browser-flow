@@ -39,6 +39,7 @@ test('panel decodes only bounded proposals and rejects protocol v4',()=>{
   assert.equal(isTaskProposal(proposal),true)
   assert.equal(decodePanelReply({ok:true,value:{protocolVersion:5,task:null,taskBinding:'absent',taskProposal:proposal}}).ok,true)
   assert.equal(decodePanelReply({ok:true,value:{protocolVersion:4,task:null}}).ok,false)
-  for(const patch of [{state:'created'},{state:['failed']},{goal:'   '},{origins:[]},{origins:['https://example.test/path']},{proposalId:'other'}])assert.equal(isTaskProposal({...proposal,...patch}),false)
+  assert.equal(isTaskProposal({...proposal,origins:[]}),true)
+  for(const patch of [{state:'created'},{state:['failed']},{goal:'   '},{criteria:['  ']},{constraints:[7]},{origins:['https://example.test/path']},{proposalId:'other'}])assert.equal(isTaskProposal({...proposal,...patch}),false)
   for(const patch of [{taskBinding:'unknown'},{taskBinding:['unavailable']},{taskProposal:{...proposal,goal:'   '}}])assert.equal(decodePanelReply({ok:true,value:{protocolVersion:5,...patch}}).ok,false)
 })

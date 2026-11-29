@@ -3,11 +3,14 @@ import assert from 'node:assert/strict'
 import { it } from 'node:test'
 import { taskHost } from './helpers/task-host.ts'
 
-it('requires task binding for every normal page tool, without requiring a page for task view',async t=>{
+it('lists candidate metadata before task creation and requires a bound task for page access',async t=>{
   const env=await taskHost(t)
   await env.hello('a')
   assert.equal(expectFailure((await env.tool('a','browser_observe'))).code,'task_not_bound')
-  assert.equal(expectFailure((await env.tool('a','browser_tabs'))).code,'task_not_bound')
+  const candidates=expectRecord(expectOk(await env.tool('a','browser_tabs')))
+  assert.deepEqual(candidates.pages,[{pageId:'guest-a',title:'',url:'https://a.example'}])
+  assert.equal(candidates.currentPageId,null)
+  assert.equal(env.service.state.leaseCount(),0)
   assert.equal(expectFailure(env.bind('a')).code,'task_not_bound')
   const created=await env.task('a')
   assert.equal(created.status,200)

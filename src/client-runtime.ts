@@ -355,7 +355,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
           publish(row,{task:confirmed.value,stopped:false})
         }
       }
-      if(reply.ok&&operation==='check-proposal'&&mutationVersion===row.mutationVersion&&reply.value.taskBinding==='absent'){
+      if(reply.ok&&(operation==='check-proposal'||operation==='edit-proposal')&&mutationVersion===row.mutationVersion&&reply.value.taskBinding==='absent'){
         row.mutationVersion+=1
         row.confirming=undefined
         publish(row,{taskProposal:reply.value.taskProposal??undefined,taskBinding:'absent'})

@@ -1,20 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { failure, success, type Result, type TaskProposalView } from './protocol.ts'
-import { validOrigins } from './task-definitions.ts'
+import {validProposalFields, type ProposalSpec} from './task-spec.ts'
 import type { TaskAccess } from './task-store.ts'
 
 /** One Agent proposal before the user confirms it. */
-export interface TaskProposalInput {
-  goal: string
-  origins: string[]
+export type TaskProposalInput = ProposalSpec
+
+function storedSpec(input:ProposalSpec):ProposalSpec {
+  return {goal:input.goal,origins:[...input.origins],criteria:[...input.criteria??[]],constraints:[...input.constraints??[]]}
 }
 
-interface ProposalEntry {
+interface ProposalEntry extends ProposalSpec {
   proposalId: string
   sessionId: string
   agentToken: string
-  goal: string
-  origins: string[]
   createdAt: number
   expiresAt: number
   displayExpiresAt: number
@@ -25,27 +24,17 @@ interface ProposalEntry {
 }
 
 /** The proposal's public wire representation, bounded for the panel. */
-export interface TaskProposalAccepted {
+export interface TaskProposalAccepted extends ProposalSpec {
   proposalId: string
-  goal: string
-  origins: string[]
   expiresAt: string
   status: 'awaiting_user_confirmation'
 }
 
 const RESULT_RETENTION_MS = 120_000
-const MAX_GOAL = 2_000
-
-/** @param value - candidate input. @returns Why a proposal input is invalid, or undefined. */
-export function proposalInputIssue(value: unknown): string | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return 'proposal must be an object'
-  if (Object.keys(value).some(key => key !== 'goal' && key !== 'origins')) return 'proposal accepts only goal and origins'
-  const { goal, origins } = value as Record<string, unknown>
-  if (typeof goal !== 'string' || goal.length === 0 || goal.length > MAX_GOAL || goal.trim().length === 0) {
-    return `goal must be non-empty text of at most ${String(MAX_GOAL)} characters`
-  }
-  if (!validOrigins(origins)) return 'origins must contain 1-16 unique exact HTTP(S) origins'
-  return undefined
+export function proposalInputIssue(value:unknown):string|undefined {
+  if (!value || typeof value!=='object'||Array.isArray(value)) return 'proposal must be an object'
+  if (Object.keys(value).some(key=>!['goal','origins','criteria','constraints'].includes(key))) return 'use only goal, origins, criteria and constraints'
+  if (!validProposalFields(value as Record<string,unknown>)) return 'provide a nonblank goal, exact origins and bounded criteria and constraints'
 }
 
 /** @param left - stored origins. @param right - proposed origins. @returns Whether both describe the same exact origin set. */
@@ -109,7 +98,9 @@ export class TaskProposalStore {
       }
       else if (current !== undefined && (current.state === 'dismissed' || current.state === 'failed')) this.remove(current)
       else if (current !== undefined && current.state !== 'created') {
-        if (current.goal === input.goal && sameOrigins(current.origins, input.origins)) {
+        if (current.goal === input.goal && sameOrigins(current.origins, input.origins)
+          && JSON.stringify(current.criteria)===JSON.stringify(input.criteria??[])
+          && JSON.stringify(current.constraints)===JSON.stringify(input.constraints??[])) {
           return success(this.accepted(current))
         }
         return failure('proposal_pending', 'a different task proposal is already awaiting user confirmation')
@@ -125,8 +116,7 @@ export class TaskProposalStore {
       proposalId: `proposal-${randomUUID()}`,
       sessionId,
       agentToken,
-      goal: input.goal,
-      origins: [...input.origins],
+      ...storedSpec(input),
       createdAt: at,
       expiresAt: at + this.ttlMs,
       displayExpiresAt: wallAt + this.ttlMs,
@@ -153,26 +143,35 @@ export class TaskProposalStore {
     if (entry.state === 'created' || entry.state === 'dismissed') return null
     return {
       proposalId: entry.proposalId,
-      goal: entry.goal,
-      origins: [...entry.origins],
+      ...storedSpec(entry),
       expiresAt: new Date(entry.displayExpiresAt).toISOString(),
       state: entry.state,
       ...(entry.error === undefined ? {} : { error: { ...entry.error } }),
     }
   }
 
+  /** Replace only the exact pending proposal reviewed by this Agent and Session. */
+  edit(sessionId:string, agentToken:string, proposalId:string, spec:ProposalSpec):Result<TaskProposalView> {
+    const prior=this.view(sessionId,agentToken)
+    if(prior?.proposalId!==proposalId||prior.state!=='pending')return failure('proposal_expired','read the current proposal before editing')
+    const entry=this.entries.get(proposalId)!
+    Object.assign(entry,storedSpec(spec))
+    return success({...prior,...storedSpec(entry),proposalId:this.replaceId(entry)})
+  }
+
   /** Fence a confirmation that has not started. A confirming operation already owns creation. */
   reconcile(sessionId: string, agentToken: string, proposalId: string): TaskProposalView | null {
     const view = this.view(sessionId, agentToken)
-    if (view?.proposalId === proposalId && view.state === 'pending') {
-      const entry = this.entries.get(proposalId)!
-      this.entries.delete(proposalId)
-      entry.proposalId = `proposal-${randomUUID()}`
-      this.entries.set(entry.proposalId, entry)
-      this.bySession.set(sessionId, entry.proposalId)
-      return {...view, proposalId:entry.proposalId}
-    }
-    return view
+    if (view?.proposalId !== proposalId || view.state !== 'pending') return view
+    return {...view,proposalId:this.replaceId(this.entries.get(proposalId)!)}
+  }
+
+  private replaceId(entry:ProposalEntry):string {
+    this.entries.delete(entry.proposalId)
+    entry.proposalId = `proposal-${randomUUID()}`
+    this.entries.set(entry.proposalId, entry)
+    this.bySession.set(entry.sessionId, entry.proposalId)
+    return entry.proposalId
   }
 
   /**
@@ -210,7 +209,7 @@ export class TaskProposalStore {
     }
     entry.state = 'confirming'
     const operation = Promise.resolve()
-      .then(() => create({ goal: entry.goal, origins: [...entry.origins] }))
+      .then(() => create(storedSpec(entry)))
       .then(
         (access): Result<string> => {
           entry.state = 'created'
@@ -280,8 +279,7 @@ export class TaskProposalStore {
   private accepted(entry: ProposalEntry): TaskProposalAccepted {
     return {
       proposalId: entry.proposalId,
-      goal: entry.goal,
-      origins: [...entry.origins],
+      ...storedSpec(entry),
       expiresAt: new Date(entry.displayExpiresAt).toISOString(),
       status: 'awaiting_user_confirmation',
     }

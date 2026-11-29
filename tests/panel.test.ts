@@ -440,8 +440,8 @@ describe('task proposal confirmation',()=>{
           fail(new Error('connection closed after sending'))
           await flush()
           assert.equal(has(COPY.en.proposalResultPending), true, 'the unknown result must first be visible')
-          const create = present(find(view(), node => node.props['data-browser-flow-action'] === 'task-create'))
-          assert.equal(create.props.disabled, true, 'manual creation must wait for the outstanding result')
+          assert.ok(find(view(), node => node.props['data-browser-flow-action'] === 'proposal-check'))
+          assert.equal(find(view(), node => node.props['data-browser-flow-action'] === 'task-create'),undefined)
         }
         browser.responses.set(ROUTES.poll, {ok: true, value: {protocolVersion: 5, task: TASK_VIEW, taskBinding: 'bound', taskProposal: null, commands: [], agent: {id: 'session-1', instance: 'agent-a'}}})
         await browser.runtime.refresh(); await flush()

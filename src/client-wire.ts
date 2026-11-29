@@ -1,3 +1,4 @@
+import {validProposalFields} from './task-spec.ts'
 /** JSON response decoding for the panel's existing authenticated routes. */
 import {isRecord,validateCommand,PROTOCOL_VERSION,type CommandEnvelope,type TaskProposalView,type TaskBindingState} from './protocol.ts'
 import type {PageOperation} from './clientcore.ts'
@@ -33,16 +34,10 @@ function validBrowserBinding(value:unknown):value is BrowserBinding {
     &&['epoch','nextSequence','connectionGeneration'].every(key=>typeof value[key]==='number'&&Number.isSafeInteger(value[key])&&value[key]>=0)
     &&strings(value.origins)&&(value.pagePolicy===undefined||isRecord(value.pagePolicy)&&typeof value.pagePolicy.adapter==='string'&&typeof value.pagePolicy.workflow==='string')
 }
-/** @param value - route data. @returns Whether it is an exact HTTP(S) origin. */
-const isOrigin=(value:unknown):value is string=>{
-  if(typeof value!=='string'||value.length===0||value.length>512)return false
-  try{const url=new URL(value);return (url.protocol==='http:'||url.protocol==='https:')&&url.origin===value&&!url.username&&!url.password}catch{return false}
-}
 /** @param value - panel proposal shape. @returns Whether every displayed field is bounded and valid. */
 export function isTaskProposal(value:unknown):value is TaskProposalView {
   if(!isRecord(value)||typeof value.proposalId!=='string'||!/^proposal-[a-f0-9-]{36}$/.test(value.proposalId))return false
-  if(typeof value.goal!=='string'||value.goal.length===0||value.goal.length>2000||value.goal.trim().length===0)return false
-  if(!Array.isArray(value.origins)||value.origins.length===0||value.origins.length>16||!value.origins.every(isOrigin)||new Set(value.origins).size!==value.origins.length)return false
+  if(!Array.isArray(value.origins)||!validProposalFields(value))return false
   if(typeof value.expiresAt!=='string'||value.expiresAt.length>40||Number.isNaN(Date.parse(value.expiresAt)))return false
   if(typeof value.state!=='string'||!['pending','confirming','failed'].includes(value.state))return false
   if(value.error!==undefined&&(!isRecord(value.error)||typeof value.error.code!=='string'||typeof value.error.message!=='string'))return false

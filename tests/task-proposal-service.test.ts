@@ -323,3 +323,32 @@ it('reconciliation fences a late create and returns the revised task on retry', 
   assert.equal(retry.value.goal,'Updated task')
   assert.equal(retry.value.task.taskId,created.value.task.taskId)
 })
+
+it('reviews the complete specification and rejects the superseded draft', async t=>{
+  const {tools,agent,service,post}=await proposalPanel(t)
+  const result=await tools.get('browser_task_propose')!.execute({goal:'Read current page',criteria:['Find total'],constraints:['Read only']},{agent,signal:new AbortController().signal})
+  assert.ok(result.ok)
+  const id=(result.value as TaskProposalAccepted).proposalId
+  const edited=await post('edit-proposal',{proposalId:id,spec:{goal:'Read current page',criteria:['Verify total'],constraints:['Read only']}})
+  assert.ok(edited.ok)
+  assert.equal((await post('create',{proposalId:id})).ok,false)
+  assert.ok((await post('create',{proposalId:edited.value.taskProposal.proposalId})).ok)
+  const manifest=service.tasks.openTask(service.tasks.current(agent.id)!).manifest
+  assert.deepEqual(manifest.criteria,['Verify total'])
+  assert.deepEqual(manifest.constraints,['Read only'])
+  assert.deepEqual(manifest.origins,[])
+})
+
+it('lists only redacted current-session metadata before binding a task',async t=>{
+  const {service,agent,tools}=await proposalPanel(t)
+  for(const [sessionId,leases] of [[agent.id,['one','two']],['other',['foreign']]] as const){
+    const panel={instanceId:'runtime-'+sessionId,pages:leases.map(lease=>({lease,partition:'p',tabId:lease,url:'https://example.test/list?private=1',documentToken:'doc',title:lease}))}
+    assert.equal((await service.handleHello(request('/api/browser-flow/hello',{kind:'hello',connectionGeneration:1,sessionId,panel}))).status,200)
+  }
+  const result=await tools.get('browser_tabs')!.execute({},{agent,signal:new AbortController().signal})
+  assert.ok(result.ok)
+  const pages=(result.value as {pages:Record<string,unknown>[]}).pages
+  assert.deepEqual(pages.map(page=>page.pageId).sort(),['one','two'])
+  for(const page of pages){assert.deepEqual(Object.keys(page).sort(),['pageId','title','url']);assert.ok(!String(page.url).includes('private'))}
+  assert.equal((await service.tasks.readBinding(agent.id)).kind,'absent')
+})

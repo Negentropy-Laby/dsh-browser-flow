@@ -96,7 +96,7 @@ the plugin and its seven tools from loading.
 
 | Tool | Purpose |
 |---|---|
-| `browser_task_propose` | Offer a goal and exact origins for panel confirmation. The Host creates the task from the stored proposal. |
+| `browser_task_propose` | Offer a goal, completion criteria, constraints and optional origins for review in the panel. The Host creates the task from the stored proposal. |
 | `browser_tabs` | List this Session's pages with `pageId`, redacted addresses and current binding state |
 | `browser_observe` | Read pages, regions, tables, selected files, task knowledge or scoped legacy views; select a page with `pageId` on a page observation |
 | `browser_find` | Bind a page when needed and locate by visible text, explicit attribute or ARIA role; refuse ambiguity |

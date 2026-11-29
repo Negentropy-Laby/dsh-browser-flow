@@ -1,3 +1,4 @@
+import type {ProposalSpec} from './task-spec.ts'
 import {isRecord} from './object.ts'
 import {operationFileMode} from './file-mode.ts'
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -47,10 +48,8 @@ export interface ResultEnvelope {
 }
 
 /** A bounded Agent proposal rendered to the user before any task exists. */
-export interface TaskProposalView {
+export interface TaskProposalView extends ProposalSpec {
   proposalId: string
-  goal: string
-  origins: string[]
   expiresAt: string
   state: 'pending' | 'confirming' | 'failed'
   error?: { code: string; message: string }

@@ -1,19 +1,14 @@
 import { type Result, type TaskProposalView } from './protocol.ts';
+import { type ProposalSpec } from './task-spec.ts';
 import type { TaskAccess } from './task-store.ts';
 /** One Agent proposal before the user confirms it. */
-export interface TaskProposalInput {
-    goal: string;
-    origins: string[];
-}
+export type TaskProposalInput = ProposalSpec;
 /** The proposal's public wire representation, bounded for the panel. */
-export interface TaskProposalAccepted {
+export interface TaskProposalAccepted extends ProposalSpec {
     proposalId: string;
-    goal: string;
-    origins: string[];
     expiresAt: string;
     status: 'awaiting_user_confirmation';
 }
-/** @param value - candidate input. @returns Why a proposal input is invalid, or undefined. */
 export declare function proposalInputIssue(value: unknown): string | undefined;
 /**
  * Bounded in-memory proposals. Nothing here writes task storage or grants page
@@ -50,8 +45,11 @@ export declare class TaskProposalStore {
      * @returns Pending/confirming/failed view, or null when none applies.
      */
     view(sessionId: string, agentToken: string): TaskProposalView | null;
+    /** Replace only the exact pending proposal reviewed by this Agent and Session. */
+    edit(sessionId: string, agentToken: string, proposalId: string, spec: ProposalSpec): Result<TaskProposalView>;
     /** Fence a confirmation that has not started. A confirming operation already owns creation. */
     reconcile(sessionId: string, agentToken: string, proposalId: string): TaskProposalView | null;
+    private replaceId;
     /**
      * Confirm one proposal and create the task exactly once.
      * @param sessionId - current panel Session.

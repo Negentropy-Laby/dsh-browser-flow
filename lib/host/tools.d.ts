@@ -423,9 +423,28 @@ export declare function createTools(service: ToolService, config: import('./conf
                 maxLength: number;
                 description: string;
             };
+            criteria: {
+                type: string;
+                maxItems: number;
+                items: {
+                    type: string;
+                    minLength: number;
+                    maxLength: number;
+                };
+                description: string;
+            };
+            constraints: {
+                type: string;
+                maxItems: number;
+                items: {
+                    type: string;
+                    minLength: number;
+                    maxLength: number;
+                };
+                description: string;
+            };
             origins: {
                 type: string;
-                minItems: number;
                 maxItems: number;
                 uniqueItems: boolean;
                 items: {

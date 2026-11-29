@@ -323,19 +323,21 @@ function waitTool(service: ToolService, config: import('./config.ts').BrowserFlo
 function proposeTaskTool(service: ToolService) {
   return {
     name: 'browser_task_propose',
-    description: 'Offer a task to the user in Browser Flow. The panel shows the goal and origins for confirmation before creating the task. '
+    description: 'Offer a task to the user in Browser Flow. The panel shows the goal, completion criteria and constraints for confirmation. For the current page, omit origins or discover candidates with browser_tabs. '
       + 'If the proposal expires or is dismissed, wait for the user to ask again. '+LOG_NOTICE,
     parameters: {
       type: 'object',
       properties: {
         goal: { type: 'string', minLength: 1, maxLength: 2000, description: 'The task goal shown verbatim to the user.' },
+        criteria: {type:'array',maxItems:32,items:{type:'string',minLength:1,maxLength:1000},description:'User requirements that must each be supported by evidence.'},
+        constraints: {type:'array',maxItems:32,items:{type:'string',minLength:1,maxLength:1000},description:'User constraints to retain in the task.'},
         origins: {
-          type: 'array', minItems: 1, maxItems: 16, uniqueItems: true,
+          type: 'array', maxItems: 16, uniqueItems: true,
           items: { type: 'string', maxLength: 512 },
-          description: 'One to sixteen exact HTTP(S) origins, without path, query, credentials or wildcards.',
+          description: 'Optional scope of exact HTTP(S) origins, without path, query, credentials or wildcards.',
         },
       },
-      required: ['goal', 'origins'],
+      required: ['goal'],
       additionalProperties: false,
     },
     output: outputOf('browser_task_propose'),

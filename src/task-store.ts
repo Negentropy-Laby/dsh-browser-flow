@@ -1,3 +1,4 @@
+import {validConditions as conditions} from './task-spec.ts'
 import {isRecord as record} from './object.ts'
 import {DerivedCache,immutableValue} from './derived-cache.ts'
 export type TaskScope = import("./task-scope.ts").TaskScope;
@@ -95,7 +96,7 @@ const hash = (value: string | Uint8Array) : string => createHash('sha256').updat
 /** @param {unknown} value - bounded user text. @param {number} max - limit. @returns {value is string} safe nonempty text. */
 const text = (value: unknown,max: number) : value is string => typeof value === 'string' && value.length > 0 && value.length <= max
 /** @param {unknown} value - list of conditions. @returns {value is string[]} bounded list. */
-const conditions = (value: unknown) : value is string[] => Array.isArray(value) && value.length <= 32 && value.every(item => text(item,1000))
+
 
 function sameArtifactState(left:BigIntStats,right:BigIntStats):boolean {
   return right.isFile()&&!right.isSymbolicLink()&&left.dev===right.dev&&left.ino===right.ino&&left.size===right.size&&left.mtimeNs===right.mtimeNs&&left.ctimeNs===right.ctimeNs&&left.birthtimeNs===right.birthtimeNs

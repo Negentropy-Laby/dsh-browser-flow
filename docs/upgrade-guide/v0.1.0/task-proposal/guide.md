@@ -7,7 +7,7 @@ description: "Browser Flow v5 adds the Agent task-proposal tool and requires pai
 ## Change
 
 Within Browser Flow protocol v5, the new `browser_task_propose` tool lets an Agent propose a generic
-task goal and exact origins. It does not create a task or authorize a page.
+goal, completion criteria, constraints and optional exact origins. It does not create a task or authorize a page.
 
 The panel adds **Create and bind** and **Dismiss** for the proposal. Confirming
 uses the Host's stored original text and creates at most one task. An explicit page read binds the eligible page automatically.
@@ -30,3 +30,5 @@ Configuration additions: `taskProposalTtlMs` (default 600000, range
 tasks, journals and file grants need no migration.
 
 A confirmation immediately shows a pending result. If its response is lost, the panel blocks another creation and keeps **Open this session’s task** available. A successful task read clears the pending-result notice; a late request failure cannot replace that result.
+
+Before creating a task, use `browser_tabs` for Session-local candidate metadata. Review or edit the card, save changes and confirm the new version. Each completion criterion becomes a mandatory goal. Text constraints remain instructions.

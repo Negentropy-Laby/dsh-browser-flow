@@ -255,7 +255,7 @@ closing: Promise<void> | undefined;
     if (issue !== undefined) return failure('invalid_request', issue)
     const live = this.ctx.agents?.get(caller.sessionId)
     if (live !== caller.agent) return failure('agent_mismatch', 'the calling Agent is no longer the registered live Agent for this Session')
-    const value = input as { goal: string; origins: string[] }
+    const value = structuredClone(input) as import('./task-spec.ts').ProposalSpec
     let binding: BindingRead
     try {
       binding = await this.tasks.readBinding(caller.sessionId)
@@ -273,8 +273,7 @@ closing: Promise<void> | undefined;
       return failure('task_unavailable', binding.message)
     }
     return this.proposals.propose(caller.sessionId, caller.agentInstanceToken, {
-      goal: value.goal,
-      origins: [...value.origins],
+      ...value,origins:value.origins??[],
     })
   }
 
@@ -445,7 +444,7 @@ closing: Promise<void> | undefined;
    * @returns  page list.
    */
   listTabs(caller: ResolvedCaller) {
-    try{this.taskOf(caller)}catch(error){return this.taskFailure(error)}
+    const task=this.tasks.current(caller.sessionId)
     const connections = this.routingConnections(caller.sessionId)
     if (connections.length === 0) {
       return failure('page_unavailable', 'the Browser Flow runtime has not discovered a Browser page for this Session')
@@ -466,6 +465,15 @@ closing: Promise<void> | undefined;
         if (existing !== undefined && existing.bound === true && page.bound !== true) continue
         byLease.set(page.lease, { ...page, url: redactUrl(page.url) })
       }
+    }
+    if(!task){
+      const pages=[...byLease.values()].flatMap(({pageId,title,url})=>{
+        try{
+          const address=new URL(url)
+          return ['https:','http:'].includes(address.protocol)?[{pageId,title,url:address.origin}]:[]
+        }catch{return []}
+      })
+      return success({sessionId:caller.sessionId,pages,currentPageId:null,bindingMode:'plugin'})
     }
     const lease = this.leaseOf(caller)
     const generic=lease.ok?this.genericFiles.current(lease.value):undefined
@@ -990,7 +998,7 @@ closing: Promise<void> | undefined;
     if(!parsed.ok)return Response.json(parsed,{status:409})
     const {body,sessionId}=parsed.value
     if(Object.keys(body).some(key=>!['protocolVersion','instanceId','connectionGeneration','sessionId','taskOperation','task','spec','waitId','userInput','proposalId'].includes(key))
-      ||typeof body.taskOperation!=='string'||!['create','open','revise','cancel','finish','resume','dismiss-proposal','check-proposal'].includes(body.taskOperation))return Response.json(failure('invalid_request','provide one supported task operation'),{status:400})
+      ||typeof body.taskOperation!=='string'||!['create','open','revise','cancel','finish','resume','dismiss-proposal','check-proposal','edit-proposal'].includes(body.taskOperation))return Response.json(failure('invalid_request','provide one supported task operation'),{status:400})
     if(body.proposalId!==undefined){
       if(body.waitId!==undefined||body.userInput!==undefined)return Response.json(failure('invalid_request','a proposal accepts no waiting input'),{status:400})
       if(typeof body.proposalId!=='string'||!/^proposal-[a-f0-9-]{36}$/.test(body.proposalId))return Response.json(failure('invalid_request','proposalId is invalid'),{status:400})
@@ -999,8 +1007,8 @@ closing: Promise<void> | undefined;
         const dismissed=this.dismissTaskProposal(sessionId,body.proposalId)
         return Response.json(dismissed,{status:dismissed.ok?200:409})
       }
-      if(body.taskOperation!=='create'&&body.taskOperation!=='check-proposal')return Response.json(failure('invalid_request','a proposal can only be confirmed with taskOperation create or dismissed'),{status:400})
-      if(body.spec!==undefined||body.task!==undefined)return Response.json(failure('invalid_request','proposal confirmation uses the stored original; supply no spec or task'),{status:400})
+      if(body.taskOperation!=='create'&&body.taskOperation!=='check-proposal'&&body.taskOperation!=='edit-proposal')return Response.json(failure('invalid_request','a proposal can only be confirmed with taskOperation create or dismissed'),{status:400})
+      if(body.spec!==undefined&&body.taskOperation!=='edit-proposal'||body.task!==undefined)return Response.json(failure('invalid_request','proposal confirmation uses the stored original; supply no spec or task'),{status:400})
       const liveAgent=this.ctx.agents?.get(sessionId)
       if(!liveAgent)return Response.json(failure('no_live_agent','this Session has no live Agent; start the Session Agent, then confirm the proposal'),{status:409})
       const binding=await this.tasks.readBinding(sessionId)
@@ -1009,6 +1017,14 @@ closing: Promise<void> | undefined;
       const currentAgent=this.ctx.agents?.get(sessionId)
       if(currentAgent!==liveAgent)return Response.json(failure('agent_replaced','the live Agent changed while the task binding was checked; retry from the current Agent'),{status:409})
       if(binding.kind==='unavailable')return Response.json(failure('task_unavailable',binding.message),{status:409})
+      if(body.taskOperation==='edit-proposal'){
+        const issue=proposalInputIssue(body.spec)
+        if(issue)return Response.json(failure('invalid_request',issue),{status:400})
+        if(binding.kind==='bound'||this.tasks.current(sessionId))return Response.json(failure('task_bound','open the current task'),{status:409})
+        const spec=body.spec as import('./task-spec.ts').ProposalSpec
+        const edited=this.proposals.edit(sessionId,this.tokenOf(currentAgent),body.proposalId,{...spec,origins:spec.origins??[]})
+        return Response.json(edited.ok?success({taskBinding:'absent',taskProposal:edited.value}):edited,{status:edited.ok?200:409})
+      }
       if(body.taskOperation==='check-proposal'){
         const proposal=this.proposals.reconcile(sessionId,this.tokenOf(currentAgent),body.proposalId)
         const current=this.tasks.current(sessionId)
@@ -1021,7 +1037,7 @@ closing: Promise<void> | undefined;
       if(!confirmed.ok)return Response.json(confirmed,{status:409})
       return Response.json(success(await this.taskSummary(confirmed.value)))
     }
-    if(['dismiss-proposal','check-proposal'].includes(body.taskOperation))return Response.json(failure('invalid_request','supply the current proposalId'),{status:400})
+    if(['dismiss-proposal','check-proposal','edit-proposal'].includes(body.taskOperation))return Response.json(failure('invalid_request','supply the current proposalId'),{status:400})
     if(body.taskOperation==='create'){
       const binding=await this.tasks.readBinding(sessionId)
       if(binding.kind==='unavailable')return Response.json(failure('task_unavailable',binding.message),{status:409})
