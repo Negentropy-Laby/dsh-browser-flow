@@ -55,7 +55,8 @@ it('extracts installer dependencies and an available native registry without imp
         '@deepseek-ai/cordis':{},
         '@deepseek-ai/dsh-tools':{},
         '@deepseek-ai/dsh-app-boot':{dependencies:{'synthetic-installer-dependency':'0.0.0'}},
-        'synthetic-installer-dependency':{dependencies:{'synthetic-transitive-dependency':'0.0.0'}},
+        'synthetic-installer-dependency':{dependencies:{'synthetic-transitive-dependency':'0.0.0','nested-only':'1'}},
+        'synthetic-installer-dependency/node_modules/nested-only':{},
         'synthetic-transitive-dependency':{},
         ...(native?{'@deepseek-ai/dsh-tool-registry-native':{dependencies:{'synthetic-registry-dependency':'0.0.0'}},'synthetic-registry-dependency':{}}:{}),
       }

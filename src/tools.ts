@@ -324,7 +324,7 @@ function releaseTool(service: ToolService) {
     description: 'Stop this Agent\'s current page operations and detach its automatic binding. The page stays open, '
       + 'stays logged in, and the user keeps using it; nothing is closed, reloaded or cleared. Any queued operation is '
       + 'dropped and an operation already sent whose result has not arrived is reported as unknown_outcome, never resent. '
-      + 'Background polling cannot restore the binding. A later explicit observe or find request can bind again; writes require fresh observation. This does not disable the plugin or certify task success. '
+      + 'A later observe or find can bind again. Element references belong to their document. Observe the target before the next write. '
       + LOG_NOTICE,
     parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
     output: outputOf('browser_release'),

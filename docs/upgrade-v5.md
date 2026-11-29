@@ -42,8 +42,7 @@ consumed. Repeated identity-equal binding does not reset execution state.
 `"current_bound_document"`. These describe current routing, not a user grant.
 Old tool descriptions or cached Client bundles must be reloaded with the Host.
 
-Journal generations 1 and 2, Go kernel v5, RPC v2 and `structural-v1` are
-unchanged. No history is rewritten and no command is replayed. The Windows x64
+The Host reads journal generations 1 and 2 and writes generation 3 for new exploration tasks. Reload the packaged Go kernel v6 with the Host. It accepts unverified goals and validates direction-to-goal edges. The handshake rejects kernel v5. Graph RPC uses v2 and cold summaries use `structural-v1`. No history is rewritten and no command is replayed. The Windows x64
 helper remains the packaged production graph worker. Unknown write outcomes
 remain blocked across restarts, revisions and new bindings.
 

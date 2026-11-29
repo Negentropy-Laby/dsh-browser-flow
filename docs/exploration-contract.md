@@ -1,6 +1,6 @@
 # Generic exploration contract
 
-Priority: P0 (G1). Browser Flow v5, journal generation 3, kernel v5, RPC v2.
+Priority: P0 (G1). Browser Flow v5, journal generation 3, kernel v6, RPC v2.
 
 The plugin lifecycle enables browser capability. Session pages bind automatically
 on page reads or explicit file input; browser-control and page approval are not
@@ -75,9 +75,7 @@ XLSX traversal and page file materialization. Legacy workbook restrictions,
 lexical personnel values, upload MIME/events and observer lifecycle are preserved;
 only the generic page strategy requires a secure-context digest.
 
-Generation 3 exposes recorded and effective goal state. A new snapshot of the same
-Host-identified document or file re-evaluates stored assertions against the latest
-original. Inspect the check asset for its comparison references. A conflict or
+Generation 3 exposes recorded and effective goal state. A new file snapshot from the same Host-identified source, or a page snapshot of the same document, view and target, re-evaluates stored assertions against the latest comparable original. Historical partial snapshots without a recorded target can verify their own contents. Inspect the check asset for its comparison references. A conflict or
 unavailable comparison withdraws that proof. A goal with another valid proof
 stays met. Historical completion remains visible. Explicit reads recheck originals
 without dispatching actions. The current work set lists unresolved goals, related

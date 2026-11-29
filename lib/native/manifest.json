@@ -1,6 +1,6 @@
 {
   "protocolVersion": 2,
-  "kernelVersion": "5",
+  "kernelVersion": "6",
   "rulesVersion": "structural-v1",
   "goVersion": "go1.26.5",
   "platform": "win32",
@@ -10,6 +10,6 @@
     "-buildvcs=false",
     "-ldflags=-s -w -buildid="
   ],
-  "sourceSha256": "c78ac6f9411d41daf7db54633306a684e8c93fe5e56ccb2e1bd73b150ea8fdd9",
-  "sha256": "e077a17b05c2c8a8c35dcbd7f57f284090b24ea9957c08fa28892af370e7cb04"
+  "sourceSha256": "3c209b68604786ded4d63548d65fa7a525b9e77269362e4cefd164f9bc1fc860",
+  "sha256": "d4db0edb0d0e1db62f3ffa98ee07bbae2f06281a815260179c095255faecb09e"
 }

@@ -192,7 +192,7 @@ test('generation 3 recovery preserves phase, facts and source checks without rep
  assert.equal(recovered.checkPassed(data,check,[ref]),true)
  assert.deepEqual(await readFile(join(data.dir,'basic_law_index/events.jsonl')),before)
 })
-test('kernel v5 projects semantic intent, separate attempts, facts and bidirectional resource anchors',async t=>{
+test('kernel v6 projects semantic intent, separate attempts, facts and bidirectional resource anchors',async t=>{
  const h=await setup(t,[],true);await h.start();const ref=await h.observe(),check=await h.checked(ref);await h.record(ref,check)
  const id=await h.store.beginAttempt(h.access,'click');await h.store.receipt(h.access,id,'executed')
  const input=graphInput(h.store.openTask(h.access),h.config)
@@ -500,4 +500,23 @@ test('minimum task view preserves an outstanding file attempt and long human wai
  assert.ok(JSON.stringify(view).length<=1800)
  assert.equal(view.active_context.waiting?.kind,'file_input')
  assert.ok(view.active_context.pendingAttempts.includes(attempt))
+})
+
+test('withholding completion names the stale goal and replays the same result',async t=>{
+ const h=await setup(t,['Second goal'])
+ await h.start()
+ const a=await h.observe(),aFact=await h.record(a,await h.checked(a))
+ const b=await h.observe('settled','independent'),bFact=await h.record(b,await h.checked(b))
+ await h.run({op:'finish_intent'})
+ const goals=[...explorationState(h.store.openTask(h.access)).nodes.values()].filter(n=>n.kind==='goal')
+ await h.run({op:'prove_goal',goal_id:goals[0].id,evidence_id:aFact,reason:'Observed'})
+ await h.observe('changed')
+ const command={op:'prove_goal',goal_id:goals[1].id,evidence_id:bFact,reason:'Independent observation'}
+ const version=h.store.openTask(h.access).events.length
+ const result=await h.store.explore(h.access,command,'last-goal',version)
+ assert.equal(result.completionWithheld,true)
+ assert.deepEqual(result.unverifiedGoals,[goals[0].id])
+ const replay=await h.store.explore(h.access,command,'last-goal',version)
+ assert.deepEqual(replay.unverifiedGoals,result.unverifiedGoals)
+ assert.equal(replay.replayed,true)
 })

@@ -9,7 +9,7 @@
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, normalize, resolve } from 'node:path'
+import { dirname, join, normalize, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { extractFile, listPackage, statFile } from '@electron/asar'
@@ -52,6 +52,17 @@ function manifestOf(archive:ReturnType<typeof openAsar>, packageName:string) {
  * @returns {{ packages: string[], missing: string[] }} resolved packages and unresolved names.
  */
 export function closure(archive:ReturnType<typeof openAsar>) {
+  const nodeRoot='/dsh/node_modules'
+  const locate=(owner:string,dependency:string):string|undefined=>{
+    if(!/^(?:@[a-z0-9_-][a-z0-9._-]*\/)?[a-z0-9_-][a-z0-9._-]*$/i.test(dependency))throw new Error('invalid archive dependency name')
+    for(let dir=nodeRoot+'/'+owner;dir!=='/';dir=posix.dirname(dir)){
+      if(posix.basename(dir)==='node_modules')continue
+      const candidate=dir+'/node_modules/'+dependency
+      if(archive.names.has(candidate+'/package.json'))return candidate.slice(nodeRoot.length+1)
+      if(dir==='/dsh')break
+    }
+    return undefined
+  }
   const seen = new Set<string>()
   const missing = new Set<string>()
   const optionalMissing = new Set<string>()
@@ -71,11 +82,12 @@ export function closure(archive:ReturnType<typeof openAsar>) {
       // The installer also imports ordinary npm packages (for example semver).
       // Keep those archive bytes instead of resolving a different local copy.
       const legacyAlias = dependency === 'cosmokit' || dependency === 'schemastery'
-      const resolved=legacyAlias && manifestOf(archive,dependency)===undefined ? '@deepseek-ai/'+dependency : dependency
+      const resolved=locate(name,dependency)??(legacyAlias?locate(name,'@deepseek-ai/'+dependency):undefined)
       const peer=manifest.peerDependenciesMeta?.[dependency]
       const optional=Object.hasOwn(manifest.optionalDependencies??{},dependency)||(record(peer)&&peer.optional===true&&!Object.hasOwn(manifest.dependencies??{},dependency))
-      if(optional&&!archive.names.has('/dsh/node_modules/'+resolved+'/package.json'))optionalMissing.add(resolved)
-      else queue.push(resolved)
+      if(resolved)queue.push(resolved)
+      else if(optional)optionalMissing.add(dependency)
+      else missing.add(dependency)
     }
   }
   return { packages: [...seen].sort(), missing: [...missing].sort(), optionalMissing:[...optionalMissing].sort() }
@@ -93,7 +105,7 @@ export function extract(archive:ReturnType<typeof openAsar>, packages:string[], 
   for (const packageName of packages) {
     const prefix = `/dsh/node_modules/${packageName}/`
     for (const path of archive.names) {
-      if (!path.startsWith(prefix) || archive.directory(path)) continue
+      if (!path.startsWith(prefix) || path.slice(prefix.length).split('/').includes('node_modules') || archive.directory(path)) continue
       if(path.slice(1).split('/').some(part=>!part||part==='.'||part==='..'||part.includes(':')))throw new Error('invalid archive member path')
       const bytes=required(archive.read(path))
       const target = join(out, 'node_modules', ...path.slice('/dsh/node_modules/'.length).split('/'))

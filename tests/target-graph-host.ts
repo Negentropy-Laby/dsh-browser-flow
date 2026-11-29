@@ -105,7 +105,7 @@ async function main(){
    if(id==='a')firstScope=task.task
    const result=await present(context.tools.get('browser_observe')).execute({view:'task'},{agent:agents.get(sessionId),signal:new AbortController().signal})
    assert.equal(result.ok,true);assert.equal(expectRecord(expectRecord(expectRecord(result.value).active_context).graph).status,'ready',JSON.stringify(result))
-   assert.equal(expectRecord(expectRecord(expectRecord(result.value).active_context).graph).kernelVersion,'5')
+   assert.equal(expectRecord(expectRecord(expectRecord(result.value).active_context).graph).kernelVersion,'6')
    assert.equal(expectRecord(result.value).businessVerdict,'unverified');outputs[id]=result
    const exec={agent:agents.get(sessionId),signal:new AbortController().signal}
    for(const ref of ['graph:assets','graph:exploration','coverage']){

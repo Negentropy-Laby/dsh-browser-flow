@@ -1,6 +1,6 @@
 # Graph kernel
 
-Current runtime: Browser Flow v5, RPC v2, kernel v5; generation 1 is preserved and new exploration uses generation 3.
+Current runtime: Browser Flow v5, RPC v2, kernel v6; generation 1 is preserved and new exploration uses generation 3.
 
 Host task journals, ownership, evidence validation, waits and unknown-write
 blocking remain authoritative. A derived graph cannot grant control, validate a
@@ -240,7 +240,7 @@ encoding, including short `\b` and `\f` escapes.
 
 Upgrade the Host, generated runtime and native helper as one paired package.
 Host and Client require Browser Flow protocol 5; the native manifest and worker
-handshake require kernel version 5 and RPC 2. Framed RPC 2 and `structural-v1` cold rules remain
+handshake require kernel version 6 and RPC 2. Framed RPC 2 and `structural-v1` cold rules remain
 unchanged. Older workers and continuation identities are refused. Generation 1
 keeps its original journal bytes and operation-based semantics; new exploration
 tasks use generation 3, semantic goals/intents/facts/hints and planning rounds.
