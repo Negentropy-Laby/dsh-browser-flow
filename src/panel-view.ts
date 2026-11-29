@@ -51,6 +51,7 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
   !m.supported?h('div',{role:'status',className:'bf-notice'},t('unsupportedHost')):null,
   m.supported&&!m.connected?h('div',{role:'status',className:'bf-notice'},t('disconnected')):null,
   m.connected&&!m.liveAgent?h('div',{role:'status',className:'bf-notice'},t('noAgent')):null,
+  m.stopped&&task&&activeTaskState(task.state)?h('div',{role:'status',className:'bf-notice'},t('stoppedLocally')):null,
   task&&!known?h('div',{role:'alert',className:'bf-notice'},t('unknownStateHint')):null,
   task?.writeBlocked?h('div',{role:'alert',className:'bf-notice bf-critical'},t(task.state==='read_only'?'taskReadOnly':'taskBlocked')):null,
   m.error?h('div',{role:'alert',className:'bf-notice bf-critical'},t('operationFailed')):null,

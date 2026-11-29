@@ -1,9 +1,9 @@
 import {test} from 'node:test'
+import {deferred} from './helpers/deferred.ts'
 import assert from 'node:assert/strict'
 import {mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {setImmediate} from 'node:timers/promises'
 import {BrowserFlowService,type FetchRoute,type HostContext,type LiveAgent} from '../src/index.ts'
 import {resolveConfig} from '../src/config.ts'
 import {createControlState} from '../src/state.ts'
@@ -38,15 +38,24 @@ async function fixture(t:import('node:test').TestContext,initial=[page('a')],gen
     if(!result.ok)throw new Error('missing caller')
     return result.value
   }
-  const poll=()=>post('poll',{...context,pages})
-  const take=async()=>{
-    for(let i=0;i<50;i++){
-      await setImmediate()
-      const result=await poll()
-      assert.equal(result.ok,true,JSON.stringify(result))
-      if(result.value.commands.length)return result.value
+  let queued=deferred()
+  const watchQueue=()=>{
+    const run=service.state.run
+    service.state.run=(...args)=>{
+      const result=run(...args)
+      queued.resolve()
+      return result
     }
-    assert.fail('page command did not reach the runtime')
+  }
+  watchQueue()
+  const poll=()=>post('poll',{...context,pages})
+  const take=async(pending:Promise<object>)=>{
+    await Promise.race([queued.promise,pending.then(result=>{throw new Error('page call settled before delivery: '+JSON.stringify(result))})])
+    queued=deferred()
+    const result=await poll()
+    assert.equal(result.ok,true,JSON.stringify(result))
+    assert.equal(result.value.commands.length,1)
+    return result.value
   }
   const settle=async(batch:Record<string,any>,payload:Record<string,unknown>)=>{
     const command=batch.commands[0]
@@ -55,7 +64,7 @@ async function fixture(t:import('node:test').TestContext,initial=[page('a')],gen
   }
   const observe=async(pageId?:string)=>{
     const pending=service.observe(caller(),signal(),'page',pageId?{ref:'',offset:0,pageId}:undefined)
-    const batch=await take()
+    const batch=await take(pending)
     await settle(batch,{documentToken:batch.binding.documentToken,text:'Observed page',nodes:[]})
     const result=await pending
     assert.equal(result.ok,true,JSON.stringify(result))
@@ -65,6 +74,7 @@ async function fixture(t:import('node:test').TestContext,initial=[page('a')],gen
     await service.close()
     service=new BrowserFlowService(contextHost,resolveConfig({localTasksDir:root}))
     service.start()
+    watchQueue()
     assert.equal((await post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'runtime-a',pages}})).ok,true)
   }
   return {root,get service(){return service},agents,routes,context,caller,post,poll,take,settle,observe,reopen,setPages:(next:typeof pages)=>{pages=next}}
@@ -160,7 +170,7 @@ test('releasing a delivered write persists unknown outcome across automatic rebi
   const h=await fixture(t)
   await h.observe()
   const action=h.service.act(h.caller(),{action:'click',documentToken:'doc-a',elementRef:'element-a'},signal())
-  await h.take()
+  await h.take(action)
   h.service.release(h.caller())
   const result=await action
   assert.equal(result.ok,false)
@@ -208,7 +218,7 @@ test('a reopened historical page-authorization wait resolves through automatic b
   const h=await fixture(t,[page('a')],false,['https://one.test'])
   await h.observe()
   const action=h.service.act(h.caller(),{action:'click',documentToken:'doc-a',elementRef:'element-a'},signal())
-  const delivered=await h.take()
+  const delivered=await h.take(action)
   await h.settle(delivered,{documentToken:'doc-a',action:'click',dispatched:true})
   assert.equal((await action).ok,true)
   const oldAccess=h.service.tasks.current('session-a')!

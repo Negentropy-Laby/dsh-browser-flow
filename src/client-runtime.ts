@@ -68,10 +68,10 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   const elements=options.elements??(()=>typeof document==='undefined'?[]:[...document.querySelectorAll<GuestElement>(core.WEBVIEW_SELECTOR)])
   // Only unconfirmed stops survive removal of a Session's DOM and transport.
   const retiredStops=new Map<string,Set<string>>()
-  let running=false,lifecycle=0,timer:ReturnType<typeof setInterval>|undefined
+  let running=false,suspended=false,lifecycle=0,timer:ReturnType<typeof setInterval>|undefined
   const scopeKey=(scope:RunScope)=>JSON.stringify([scope.profileId,scope.taskId,scope.ownerSessionId,scope.scopeRevision,scope.runId,scope.workflowRef])
   const runtimeError=(code:string,message:string):PanelReply=>({ok:false,error:{code,message}})
-  const current=(row:RuntimeSession,life:number,generation:number)=>running&&lifecycle===life&&row.generation===generation&&sessions.get(row.view.sessionId)===row
+  const current=(row:RuntimeSession,life:number,generation:number)=>running&&!suspended&&lifecycle===life&&row.generation===generation&&sessions.get(row.view.sessionId)===row
   const isStopped=(row:RuntimeSession,scope:RunScope)=>row.stoppedRuns.has(scopeKey(scope))
   const publish=(row:RuntimeSession,patch:Partial<BrowserRuntimeSnapshot>={})=>{
     row.view={...row.view,...patch}
@@ -94,7 +94,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   const wire=async(route:string,body:Record<string,unknown>,signal?:AbortSignal):Promise<PanelReply>=>{
     const envelope={protocolVersion:PROTOCOL_VERSION,...body}
     if(options.transport)return decodePanelReply(await untilAborted(options.transport(route,envelope),signal))
-    const response=await fetch(route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(envelope),credentials:'same-origin',signal})
+    const response=await fetch(route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(envelope),credentials:'same-origin',keepalive:route===ROUTES.hello,signal})
     try{return decodePanelReply(await response.json())}catch{return runtimeError('protocol_violation',`Host answered ${String(response.status)} without valid JSON`)}
   }
   const identityEnvelope=(row:RuntimeSession)=>({instanceId:row.instanceId,connectionGeneration:row.generation,sessionId:row.view.sessionId})
@@ -223,7 +223,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   }
   const pollSession=(row:RuntimeSession,guests:GuestElement[]):Promise<void>=>{
     if(row.polling)return row.polling
-    if(!running)return Promise.resolve()
+    if(!running||suspended)return Promise.resolve()
     const life=lifecycle
     const work=async()=>{
       if(row.lostConnection){row.lostConnection=false;row.generation+=1;clearBinding(row)}
@@ -320,7 +320,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
       if(scope)row.stoppedRuns.add(scopeKey(scope))
       clearBinding(row);publish(row,{stopped:true})
     }
-    if(!running)return runtimeError('connection_stale','Browser Flow is not enabled')
+    if(!running||suspended)return runtimeError('connection_stale','Browser Flow is not enabled')
     // A stop acts locally before waiting for network or an in-flight page attempt.
     const deadline=AbortSignal.any([row.controller.signal,AbortSignal.timeout(15_000)])
     const generation=row.generation
@@ -370,14 +370,25 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
       if(revising)row.revising=false
     }
   }
+  const hide=()=>{
+    suspended=true;lifecycle+=1
+    for(const row of sessions.values())disconnect(row)
+  }
+  const show=()=>{
+    if(!suspended||!running)return
+    suspended=false
+    for(const row of sessions.values())row.controller=new AbortController()
+    schedule()
+  }
   const stop=()=>{
     if(!running)return
-    running=false;lifecycle+=1
+    running=false;suspended=false;lifecycle+=1
+    if(typeof window!=='undefined'){window.removeEventListener('pagehide',hide);window.removeEventListener('pageshow',show)}
     if(timer!==undefined){clearInterval(timer);timer=undefined}
     for(const row of sessions.values())disconnect(row)
   }
   return {
-    start(){if(!running){running=true;lifecycle+=1;for(const row of sessions.values())row.controller=new AbortController();schedule();timer=setInterval(()=>{schedule()},options.pollIntervalMs??POLL_INTERVAL_MS)}return stop},stop,refresh,ensureSession,
+    start(){if(!running){running=true;lifecycle+=1;if(typeof window!=='undefined'){window.addEventListener('pagehide',hide);window.addEventListener('pageshow',show)}for(const row of sessions.values())row.controller=new AbortController();schedule();timer=setInterval(()=>{schedule()},options.pollIntervalMs??POLL_INTERVAL_MS)}return stop},stop,refresh,ensureSession,
     snapshot:sessionId=>rowFor(sessionId).view,
     subscribe(sessionId,listener){const row=rowFor(sessionId);row.listeners.add(listener);listener(row.view);void ensureSession(sessionId);return ()=>{row.listeners.delete(listener)}},
     task:(sessionId,operation,fields={})=>request(sessionId,ROUTES.task,operation,fields),

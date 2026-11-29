@@ -285,6 +285,16 @@ closing: Promise<void> | undefined;
     return success(lease)
   }
 
+  /** Hide superseded reports of the same guest or restored sidebar tab. */
+  private routingConnections(sessionId:string){
+    const connections=this.state.connectionsFor(sessionId)
+    const freshAfter=this.now()-Math.min(this.config.commandBudgetMs/2,this.config.connectionIdleMs/2,3_000)
+    const freshPages=connections.filter(connection=>connection.lastSeen>=freshAfter).flatMap(connection=>connection.pages)
+    return connections.map(connection=>connection.lastSeen>=freshAfter?connection:{
+      ...connection,pages:connection.pages.filter(old=>!freshPages.some(live=>live.lease===old.lease||old.tabId&&live.tabId===old.tabId))
+    })
+  }
+
   /** Page reads and explicit file inputs select a target while the plugin is loaded. */
   ensureBinding(caller: ResolvedCaller,pageId?: string): Result<ControlLease> {
     try {
@@ -300,7 +310,7 @@ closing: Promise<void> | undefined;
       type Candidate={connection:import('./state.ts').PanelConnection;page:import('./state.ts').PanelPage}
       const candidates=new Map<string,Candidate>(),conflicts=new Set<string>()
       const freshAfter=this.now()-Math.min(this.config.commandBudgetMs/2,this.config.connectionIdleMs/2,3_000)
-      for(const connection of this.state.connectionsFor(caller.sessionId))for(const page of connection.pages){
+      for(const connection of this.routingConnections(caller.sessionId))for(const page of connection.pages){
         if(connection.retiredDocuments?.has(page.lease))continue
         const prior=candidates.get(page.lease)
         if(conflicts.has(page.lease))continue
@@ -358,7 +368,7 @@ closing: Promise<void> | undefined;
    */
   listTabs(caller: ResolvedCaller) {
     try{this.taskOf(caller)}catch(error){return this.taskFailure(error)}
-    const connections = this.state.connectionsFor(caller.sessionId)
+    const connections = this.routingConnections(caller.sessionId)
     if (connections.length === 0) {
       return failure('page_unavailable', 'the Browser Flow runtime has not discovered a Browser page for this Session')
     }
@@ -372,6 +382,7 @@ closing: Promise<void> | undefined;
       const listed = this.state.listPages(connection.instanceId, connection.generation)
       if (!listed.ok) continue
       for (const page of listed.value.pages) {
+        if(!connection.pages.some(candidate=>candidate.lease===page.lease))continue
         const existing = byLease.get(page.lease)
         // Prefer the current binding when several connections report one guest.
         if (existing !== undefined && existing.bound === true && page.bound !== true) continue

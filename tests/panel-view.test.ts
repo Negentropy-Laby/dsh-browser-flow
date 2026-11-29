@@ -96,3 +96,14 @@ it('does not infer file capability from a generation 1 workflow named exploratio
  assert.equal(has(render({task,boundPage:'guest-a'}),'data-browser-flow-import'),false)
  assert.equal(has(render({task:{...task,fileMode:'none'},boundPage:'guest-a'}),'data-browser-flow-import'),false)
 })
+
+it('shows Host-provided file targets and explains an unconfirmed local stop',()=>{
+ const pages=[{pageId:'first',url:'https://example.test/one',title:'First'},{pageId:'second',url:'https://example.test/two',title:'Second'}]
+ const task={...TASK_VIEW,fileMode:'generic' as const}
+ const picker=render({task,error:{code:'page_ambiguous',message:'Choose a page',pages}})
+ assert.ok(picker.some(n=>n.props['data-browser-flow-input']==='file-page'))
+ assert.ok(picker.some(n=>n.type==='option'&&n.props.value==='second'))
+ const paused=render({task,stopped:true,connected:false})
+ assert.ok(paused.some(n=>n.children.includes(COPY.en.stoppedLocally)))
+ assert.equal(action(paused,'stop-task').props.disabled,false)
+})

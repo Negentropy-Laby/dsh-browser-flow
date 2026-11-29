@@ -671,6 +671,8 @@ export declare class BrowserFlowService {
         ok: true;
         value: ControlLease;
     };
+    /** Hide superseded reports of the same guest or restored sidebar tab. */
+    private routingConnections;
     /** Page reads and explicit file inputs select a target while the plugin is loaded. */
     ensureBinding(caller: ResolvedCaller, pageId?: string): Result<ControlLease>;
     /** Snapshot before taking commands, so the Client starts at the next unconsumed sequence. */

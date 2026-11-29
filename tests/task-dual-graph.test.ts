@@ -231,3 +231,36 @@ it('does not reacquire an invalidated document from an older inventory',async t=
  await env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'panel-a',pages:[{...page,documentToken:'next'}]}})
  assert.equal(expectOk(env.bind('a')).documentToken,'next')
 })
+
+it('suspends delivery during an empty Agent registry and restores only the same owner',async t=>{
+ const env=await ready(t)
+ const held=expectOk(env.bind('a')),owner=present(env.agents.get('session-a'))
+ const poll=()=>env.post('poll',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',pages:[env.page('a')]})
+ env.agents.delete('session-a')
+ const gap=expectRecord((await poll()).body.value)
+ assert.deepEqual(gap.commands,[])
+ assert.equal(gap.binding,null)
+ assert.equal(held.state,'active')
+ env.agents.set('session-a',owner)
+ assert.equal(expectRecord((await poll()).body.value.binding).controlLeaseId,held.id)
+ env.agents.set('session-a',{...owner})
+ assert.equal((await poll()).body.value.binding,null)
+ assert.equal(held.state,'revoked')
+})
+
+it('observes the restored tab when Desktop gives it a new guest and connection identity',async t=>{
+ const env=await ready(t)
+ let clock=1000
+ env.service.now=()=>clock
+ const page={...env.page('a'),tabId:'same-tab'}
+ await env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'panel-a',pages:[page]}})
+ const old=expectOk(env.bind('a'))
+ clock+=4000
+ const restored={...page,lease:'new-guest',partition:'new-partition',documentToken:'new-document'}
+ await env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'new-window',pages:[restored]}})
+ const selected=expectOk(env.bind('a'))
+ assert.equal(selected.lease,restored.lease)
+ assert.equal(old.state,'revoked')
+ const tabs=await env.tool('a','browser_tabs')
+ assert.deepEqual(expectList(expectRecord(expectOk(tabs)).pages).map(p=>expectRecord(p).pageId),[restored.lease])
+})

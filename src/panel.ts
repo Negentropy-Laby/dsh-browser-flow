@@ -46,7 +46,7 @@ export const COPY: {
     importHint: '指定本地文件后核对摘要；确认只允许一次选文件及站点校验，最终提交仍由你完成。',
     file_path: '本地 XLSX 完整路径', file_unitId: '预期单位编号', file_legalIdentity: '统一社会信用代码', file_firstRow: '数据起始行', file_lastRow: '数据结束行', file_kind: '业务类型',
     file_add: '批量增员', file_modify: '批量修改', file_reduce: '批量减员',
-    filePage:'目标页面',choosePage:'选择目标页面',
+    stoppedLocally:'此运行已在本机停止派发。可重试停止任务，或将任务交接。',filePage:'目标页面',choosePage:'选择目标页面',
     prepareFile: '读取并核对文件', confirmFile: '使用此文件快照', fileConfirmed: '文件已确认', rows: '行', bytes: '字节',
     stopBoundary: '停止于 import_confirmed；不保存待办、不最终提交。',
     cleanupFailed: '页面观察器清理尚未确认；本次运行不能记为完整通过。',
@@ -77,7 +77,7 @@ export const COPY: {
     importHint: 'Review the local file summary. Confirmation permits one file selection and site validation; final submission remains yours.',
     file_path: 'Full local XLSX path', file_unitId: 'Expected unit number', file_legalIdentity: 'Unified social credit code', file_firstRow: 'First data row', file_lastRow: 'Last data row', file_kind: 'Business type',
     file_add: 'Batch add', file_modify: 'Batch modify', file_reduce: 'Batch reduce',
-    filePage:'Target page',choosePage:'Select a page',
+    stoppedLocally:'Dispatch is paused locally. Retry stopping this task or hand it off.',filePage:'Target page',choosePage:'Select a page',
     prepareFile: 'Read and review file', confirmFile: 'Use this file snapshot', fileConfirmed: 'File confirmed', rows: 'rows', bytes: 'bytes',
     stopBoundary: 'Stop at import_confirmed; do not save pending records or submit.',
     cleanupFailed: 'Page observer cleanup is unconfirmed; this run cannot qualify as complete.',
@@ -169,7 +169,12 @@ export function createPanel({React,t,ui,runtime}:{React:ReactLike;t:(key:string)
     const reply=await runtime.file(sessionId,operation,{task:task.task,...(pageId?{pageId}:{}),...(operation==='prepare'?{path:fileForm.path,...(task.fileMode==='generic'?{}:{scope:{kind:fileForm.kind,unitId:fileForm.unitId,legalIdentity:fileForm.legalIdentity,firstRow:Number(fileForm.firstRow),lastRow:Number(fileForm.lastRow)}})}:{fileGrantId:filePreview?.fileGrantId})})
     const fresh=runtime.snapshot(sessionId)
     if(!current(owner)||operationVersion.current!==token||!fresh.task||!sameRunScope(fresh.task.task,task.task)||fresh.stopped)return
-    if(!reply.ok){setOperationError(reply.error);return}
+    if(!reply.ok){
+     if(pageId&&['page_unavailable','page_ambiguous','stale_observation','task_scope_mismatch'].includes(reply.error.code)){
+      setFileForm(form=>({...form,pageId:undefined}));setFilePreview(undefined);fileBinding.current=undefined
+     }
+     setOperationError(reply.error);return
+    }
     if(operation==='prepare'){
      if(!isFilePreview(reply.value)){setOperationError({code:'protocol_violation',message:t('invalidReply')});return}
      fileBinding.current=bindingIdentity();setFilePreview(reply.value)

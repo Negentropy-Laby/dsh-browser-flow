@@ -135,6 +135,14 @@ describe('plugin browser round trip in a real DOM',{skip:missing.length?`missing
    assert.equal(sent.find(row=>row.route.endsWith('/task'))?.body.taskOperation,'cancel')
    assert.equal(container.textContent.includes('Cancelled'),true)
    assert.equal(sent.some(row=>/authorize|revoke/.test(row.route)),false)
+   window.dispatchEvent(new window.Event('pagehide'));await settle()
+   const retired=sent.filter(row=>row.route.endsWith('/hello')).at(-1)
+   assert.deepEqual(expectRecord(retired?.body.panel).pages,[])
+   const count=sent.filter(row=>row.route.endsWith('/poll')).length
+   await tick()
+   assert.equal(sent.filter(row=>row.route.endsWith('/poll')).length,count)
+   window.dispatchEvent(new window.Event('pageshow'));await tick()
+   assert.ok(sent.filter(row=>row.route.endsWith('/poll')).length>count)
   }finally{
    reactRoot?.unmount()
    for(const dispose of disposers.reverse())await dispose()
