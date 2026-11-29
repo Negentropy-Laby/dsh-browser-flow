@@ -7,6 +7,10 @@ export type Artifact = {
 export type CheckedProof = {
     value: Record<string, unknown>;
     files: Map<string, Buffer>;
+    freshness?: {
+        status: 'passed' | 'conflict' | 'unavailable';
+        compared: {original: string; latest: string | null}[];
+    };
 };
 
 /** Trusted predicates over task-owned originals; labels alone never prove a criterion. */

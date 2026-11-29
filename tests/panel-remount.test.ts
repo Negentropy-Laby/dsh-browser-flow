@@ -1,18 +1,7 @@
 import {expectRecord,present,expectString,expectNumber} from './helpers/assertions.ts'
-/**
- * Regression tests for the defects the user's own Desktop surfaced.
- *
- * Two bugs only appeared once a real panel was driven by a real user:
- *
- * 1. The same physical page was listed several times, each with its own control
- *    lease, because `authorize` keyed its de-duplication on the panel instance.
- * 2. Commands expired unserved (`deadline_exceeded`) because delivery was bound
- *    to the panel instance that authorized, and a remounted panel has a new
- *    instance id, so no poll ever matched and the command sat until its deadline.
- *
- * Both are about a panel that remounts mid-session, which unit tests with one
- * stable fake panel never exercised.
- */
+/** Runtime connection replacement retains one active page binding and fences the
+ * old transport. Panel presentation remounting is covered separately because it
+ * no longer creates or owns these connections. */
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -36,20 +25,20 @@ const agent = { id: 'session-1' }
  */
 function connect(state: ReturnType<typeof createControlState>, { instanceId, generation = 1, sessionId = 'session-1', pages = [page] }:{instanceId:string;generation?:number;sessionId?:string;pages?:import('../src/state.ts').PanelPage[]}) : void {
   const registered = state.registerConnection({
-    kind: 'hello', protocolVersion: 4, connectionGeneration: generation,
+    kind: 'hello', protocolVersion: 5, connectionGeneration: generation,
     sessionId, panel: { instanceId, pages },
   })
   assert.equal(registered.ok, true, 'connect failed: ' + JSON.stringify(registered))
 }
 
 /**
- * Authorize the fixture page for one Agent from one panel instance.
+ * Bind the fixture page for one Agent from one panel instance.
  * @param {object} state - control state.
- * @param {object} input - authorization inputs.
- * @returns {object} the authorization verdict.
+ * @param {object} input - binding inputs.
+ * @returns {object} the binding verdict.
  */
-function authorize(state: ReturnType<typeof createControlState>, { instanceId, generation = 1, agentInstanceToken = 'token-1', sessionId = 'session-1' }:{instanceId:string;generation?:number;sessionId?:string;agentInstanceToken?:string}) {
-  return state.authorize({
+function bind(state: ReturnType<typeof createControlState>, { instanceId, generation = 1, agentInstanceToken = 'token-1', sessionId = 'session-1' }:{instanceId:string;generation?:number;sessionId?:string;agentInstanceToken?:string}) {
+  return state.bindPage({
     connectionInstanceId: instanceId,
     connectionGeneration: generation,
     sessionId,
@@ -79,27 +68,28 @@ function settleOk(state: ReturnType<typeof createControlState>, command: import(
   }, limits)
 }
 
-describe('one page, one lease, across panel remounts', () => {
-  it('re-authorizing from a new panel instance reuses the existing lease', () => {
+describe('one active page binding across runtime connection replacement', () => {
+  it('moving the page to a new runtime connection retires the old binding', () => {
     const state = createControlState()
     connect(state, { instanceId: 'panel-a' })
-    const first = authorize(state, { instanceId: 'panel-a' })
+    const first = bind(state, { instanceId: 'panel-a' })
     assert.equal(first.ok, true)
     connect(state, { instanceId: 'panel-b' })
-    const second = authorize(state, { instanceId: 'panel-b' })
+    const second = bind(state, { instanceId: 'panel-b' })
     assert.equal(second.ok, true)
-    assert.equal(second.value.controlLeaseId, first.value.controlLeaseId,
-      'the same physical page must keep one control lease')
-    assert.equal(state.leaseCount(), 1, 'no duplicate lease may be minted')
+    assert.notEqual(second.value.controlLeaseId, first.value.controlLeaseId,
+      'new runtime transport must receive a distinct fenced binding')
+    assert.equal(state.leaseCountForSession('session-1'), 1, 'only one current binding may remain')
+    assert.equal(state.describeLease(first.value.controlLeaseId)?.state, 'revoked')
   })
 
-  it('keeps the lease usable from the instance that re-authorized it', async () => {
+  it('keeps the lease usable from the instance that rebound it', async () => {
     const state = createControlState()
     const limits = resolveConfig({})
     connect(state, { instanceId: 'panel-a' })
-    authorize(state, { instanceId: 'panel-a' })
+    bind(state, { instanceId: 'panel-a' })
     connect(state, { instanceId: 'panel-b' })
-    assert.equal(authorize(state, { instanceId: 'panel-b' }).ok, true)
+    assert.equal(bind(state, { instanceId: 'panel-b' }).ok, true)
 
     const lease = state.leaseFor(agent, 'token-1', 'session-1')
     assert.notEqual(lease, undefined, 'the lease must still resolve for the caller')
@@ -116,22 +106,22 @@ describe('one page, one lease, across panel remounts', () => {
   it('still refuses a second Agent instance trying to take the same page', () => {
     const state = createControlState()
     connect(state, { instanceId: 'panel-a' })
-    authorize(state, { instanceId: 'panel-a' })
+    bind(state, { instanceId: 'panel-a' })
     connect(state, { instanceId: 'panel-b' })
-    const other = authorize(state, { instanceId: 'panel-b', agentInstanceToken: 'token-2' })
+    const other = bind(state, { instanceId: 'panel-b', agentInstanceToken: 'token-2' })
     assert.equal(other.ok, false)
-    assert.equal(other.error.code, 'not_authorized')
+    assert.equal(other.error.code, 'page_unavailable')
   })
 })
 
 describe('command delivery follows the live panel', () => {
-  it('serves a command to the panel instance that polls, not the one that authorized', async () => {
+  it('serves a command to the panel instance that polls, after the Host binds the new connection', async () => {
     const state = createControlState()
     const limits = resolveConfig({})
     connect(state, { instanceId: 'panel-a' })
-    authorize(state, { instanceId: 'panel-a' })
+    bind(state, { instanceId: 'panel-a' })
     connect(state, { instanceId: 'panel-b' })
-    authorize(state, { instanceId: 'panel-b' })
+    bind(state, { instanceId: 'panel-b' })
 
     const lease = state.leaseFor(agent, 'token-1', 'session-1')
     const pending = state.run(present(lease), { kind: 'observe', maxChars: 100, maxNodes: 5 }, limits)
@@ -147,7 +137,7 @@ describe('command delivery follows the live panel', () => {
     const state = createControlState()
     const limits = resolveConfig({})
     connect(state, { instanceId: 'panel-a', sessionId: 'session-1' })
-    authorize(state, { instanceId: 'panel-a', sessionId: 'session-1' })
+    bind(state, { instanceId: 'panel-a', sessionId: 'session-1' })
     connect(state, { instanceId: 'panel-other', sessionId: 'session-2', pages: [] })
     const lease = state.leaseFor(agent, 'token-1', 'session-1')
     const pending = state.run(present(lease), { kind: 'observe', maxChars: 100, maxNodes: 5 }, limits)

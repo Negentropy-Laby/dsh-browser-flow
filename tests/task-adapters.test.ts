@@ -31,15 +31,13 @@ it('keeps a navigation task before file selection and carries its policy into ev
   await writeFile(join(def.dir,'definition.json'),JSON.stringify({...def.definition,adapter:'bjrsj',origins:['https://fuwu.rsj.beijing.gov.cn'],workflows:def.definition.workflows.map(row=>({...row,id:'navigation',stopBoundary:'before_file_selection'}))}))
   const page={...env.page('a'),url:observation.url}
   await env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'panel-a',pages:[page]}})
-  const created=await env.post('authorize',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',taskOperation:'create',spec:{definitionId:'synthetic',workflowRef:'navigation',goal:'Synthetic entry test'}})
+  const created=await env.post('task',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',taskOperation:'create',spec:{definitionId:'synthetic',workflowRef:'navigation',goal:'Synthetic entry test'}})
   assert.equal(created.status,200)
-  const auth=await env.post('authorize',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',...page})
-  assert.deepEqual(auth.body.value.pagePolicy,{adapter:'bjrsj',workflow:'navigation'})
-  assert.equal((await env.post('authorize',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',...page,fileOperation:'prepare',path:'/no-read.xlsx'})).body.error.code,'task_scope_mismatch')
+  assert.equal((await env.post('files',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',fileOperation:'prepare',path:'/no-read.xlsx'})).body.error.code,'task_scope_mismatch')
   const pending=env.tool('a','browser_observe')
   const poll=await env.post('poll',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',pages:[page]})
   const command=poll.body.value.commands[0]
-  assert.deepEqual(command.op.pagePolicy,auth.body.value.pagePolicy)
+  assert.deepEqual(command.op.pagePolicy,{adapter:'bjrsj',workflow:'navigation'})
   await env.post('result',{kind:'result',task:command.task,id:command.id,leaseId:command.leaseId,instanceId:'panel-a',connectionGeneration:1,epoch:command.epoch,sequence:command.sequence,outcome:'ok',payload:{...observation,documentToken:'doc-a'}})
   const result=await pending
   assert.equal(expectRecord(expectRecord(expectOk(result)).navigation).verdict,'entry_reached')

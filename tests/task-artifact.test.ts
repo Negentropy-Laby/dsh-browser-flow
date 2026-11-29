@@ -98,7 +98,12 @@ it('retains digest and path identity checks after bounded reads',async t=>{
  const read=f.store.readArtifact.bind(f.store);let replaced=false
  const state=f.store.artifactState.bind(f.store)
  f.store.artifactState=async(...args)=>{
-  if(!replaced&&probe.readBytes>=f.bytes.length*2){replaced=true;await writeFile(f.path+'.replacement',f.bytes);await rename(f.path+'.replacement',f.path)}
+  if(!replaced&&probe.readBytes>=f.bytes.length*2){
+   replaced=true
+   // Windows permits moving the open original aside but can refuse overwriting it.
+   await rename(f.path,f.path+'.original')
+   await writeFile(f.path,f.bytes,{flag:'wx'})
+  }
   return state(...args)
  }
  await assert.rejects(read(f.data,f.ref),/task-evidence-changed/)

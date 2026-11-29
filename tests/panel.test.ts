@@ -1,27 +1,14 @@
 import {fixturePanelUi} from './helpers/panel-ui.ts'
 import {expectRecord,present,expectString,expectList,expectSized} from './helpers/assertions.ts'
 import { TASK, TASK_VIEW } from './helpers/task-scope.ts'
-/**
- * Panel component tests.
- *
- * The panel is the user's authorization surface: it lists live pages, asks the
- * Host to authorize the one the user clicks, runs dispatched commands, and
- * returns results. These tests drive the real component with a minimal
- * React-shaped harness and a fake DOM, so the behaviour that matters is
- * asserted rather than only the bundle's shape:
- *
- * - it renders the unsupported-host notice instead of pretending to work in Web;
- * - it never sends an Agent identity (the Host resolves the Agent itself);
- * - it polls, executes a dispatched command through the fixed program, and
- *   returns the Host-assigned generation/epoch/sequence unchanged;
- * - it reports a thrown execution as `unknown_outcome`, never as success;
- * - authorization is only attempted when the user clicks, and the result is
- *   surfaced when the Host refuses.
- */
+/** The panel presents snapshots from a plugin-owned runtime. Tests exercise
+ * both presentation and the actual background command loop with synthetic Guests.
+ * Mounting/unmounting the panel must not decide whether browser execution runs. */
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { COPY, PAGE_CODE, POLL_INTERVAL_MS, ROUTES, createPanel } from '../src/panel.ts'
+import {createBrowserRuntime,type GuestElement} from '../src/client-runtime.ts'
 
 /**
  * Minimal React substitute: enough of `useState`, `useRef`, `useMemo`,
@@ -65,16 +52,18 @@ function findAll(node:unknown,predicate:(node:TreeNode)=>boolean){return flatten
  * @param {object} input - environment inputs.
  * @returns {object} recorded calls and a restore function.
  */
-function fakeBrowser(input:{responses?:Record<string,unknown>;elements?:unknown[];desktop?:unknown}={}) {
+function fakeBrowser(input:{responses?:Record<string,unknown>;elements?:unknown[];desktop?:object;start?:boolean}={}) {
  const calls:{route:string;body:Record<string,unknown>}[]=[]
- const responses=new Map(Object.entries(input.responses??{})),ticks:(()=>void)[]=[]
+ const responses=new Map<string,unknown>(Object.entries({[ROUTES.poll]:{ok:true,value:{protocolVersion:5,task:TASK_VIEW,binding:null,commands:[],dropped:[],agent:{id:'session-1',instance:'agent-a'}}},...input.responses})),ticks:(()=>void)[]=[]
  const globals={
   fetch:async(route:string,init?:{body?:string})=>{calls.push({route,body:init?.body===undefined?{}:JSON.parse(init.body)});const answer=responses.get(route)??{ok:false,error:{code:'internal',message:'no canned answer'}};return {status:200,json:async()=>await answer}},
   document:{querySelectorAll:()=>input.elements??[]},dshDesktop:input.desktop,setInterval:(callback:()=>void)=>{ticks.push(callback);return ticks.length},clearInterval:()=>{},
  }
  const previous=new Map(Object.keys(globals).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]))
  for(const[key,value]of Object.entries(globals))Object.defineProperty(globalThis,key,{value,writable:true,configurable:true})
- return {calls,responses,ticks,restore(){for(const[key,value]of previous){if(value)Object.defineProperty(globalThis,key,value);else Reflect.deleteProperty(globalThis,key)}}}
+ const runtime=createBrowserRuntime({elements:()=>input.elements as GuestElement[]??[],sessionIds:()=>['session-1'],carrier:input.desktop})
+ if(input.start!==false)runtime.start()
+ return {calls,responses,ticks,runtime,restore(){runtime.stop();for(const[key,value]of previous){if(value)Object.defineProperty(globalThis,key,value);else Reflect.deleteProperty(globalThis,key)}}}
 }
 
 /** One live guest element as the panel sees it. */
@@ -105,16 +94,16 @@ describe('panel copy', () => {
       assert.equal(typeof locale.unsupportedHost, 'string')
       assert.equal(typeof locale.privacy, 'string')
       assert.equal(typeof locale.limit, 'string')
-      assert.equal(typeof locale.revokeHint, 'string')
+      assert.equal(typeof locale.stopHint, 'string')
     }
   })
 })
 
 describe('panel rendering', () => {
-  it('puts permission withdrawal before every scrollable task and file form',()=>{
+  it('puts task stop before every scrollable task and file form',()=>{
     const browser=fakeBrowser()
     try{
-      const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React)})
+      const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React),runtime:browser.runtime})
       const root=present(find(harness.render(Panel,{sessionId:'session-1'}),node=>node.props['data-browser-flow-panel']!==undefined))
       assert.equal(expectRecord(root.children[0]).type,'header')
     }finally{browser.restore()}
@@ -123,7 +112,7 @@ describe('panel rendering', () => {
     const browser = fakeBrowser({ desktop: undefined })
     try {
       const harness = createReactHarness()
-      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React) })
+      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React),runtime:browser.runtime })
       const tree = harness.render(Panel, { sessionId: 'session-1' })
       assert.notEqual(present(find(tree, (node:TreeNode) => node.type === 'section')), undefined)
       assert.notEqual(present(find(tree, (node:TreeNode) => node.children?.includes('unsupportedHost'))), undefined)
@@ -135,11 +124,11 @@ describe('panel rendering', () => {
     }
   })
 
-  it('offers authorize per page on the Desktop carrier', () => {
+  it('renders the task panel without page approval actions on the Desktop carrier', () => {
     const browser = fakeBrowser({ desktop: { protocolVersion: 1 } })
     try {
       const harness = createReactHarness()
-      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React) })
+      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React),runtime:browser.runtime })
       // Seed the page list by rendering once, running the poll effect, then re-rendering.
       harness.render(Panel, { sessionId: 'session-1' })
       assert.notEqual(present(find(harness.render(Panel, { sessionId: 'session-1' }), (node:TreeNode) => node.type === 'section')), undefined)
@@ -149,8 +138,8 @@ describe('panel rendering', () => {
   })
 })
 
-describe('panel command loop', () => {
-  it('polls, executes the dispatched command, and returns its sequence unchanged', async () => {
+describe('plugin background command loop', () => {
+  it('refuses an unbound dispatched command and returns its sequence unchanged', async () => {
     const executed:string[] = []
     const element = guest({ executed })
     const browser = fakeBrowser({
@@ -160,9 +149,9 @@ describe('panel command loop', () => {
         [ROUTES.poll]: {
           ok: true,
           value: {
-            protocolVersion: 4, task:TASK_VIEW,
+            protocolVersion: 5, task:TASK_VIEW,
             commands: [{
-              id: 'cmd-1', protocolVersion:4,task:TASK, leaseId: 'lease-1', connectionGeneration: 3, epoch: 2, sequence: 7,
+              id: 'cmd-1', protocolVersion:5,task:TASK, leaseId: 'lease-1', connectionGeneration: 3, epoch: 2, sequence: 7,
               deadlineAt: Date.now() + 10_000,
               op: { kind: 'observe', maxChars: 100, maxNodes: 5 },
             }],
@@ -170,27 +159,26 @@ describe('panel command loop', () => {
           },
         },
         [ROUTES.result]: { ok: true, value: { settled: 'cmd-1' } },
-        [ROUTES.authorize]: { ok: true, value: {task:TASK,origins:['https://example.test'],controlLeaseId: 'lease-1', epoch: 2 } },
       },
     })
     try {
       const harness = createReactHarness()
-      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React) })
+      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React),runtime:browser.runtime })
       harness.render(Panel, { sessionId: 'session-1' })
       const cleanups = harness.runEffects()
       // The poll effect starts a tick immediately; wait for it to settle.
       await new Promise(resolve => setTimeout(resolve, 50))
       const poll = browser.calls.find(call => call.route === ROUTES.poll)
-      assert.notEqual(poll, undefined, 'the panel must poll the Host')
+      assert.notEqual(poll, undefined, 'the plugin runtime must poll the Host')
       assert.equal(present(poll).body.sessionId, 'session-1')
       assert.equal(expectSized(present(poll).body.pages).length, 1)
       assert.equal(expectRecord(expectList(present(poll).body.pages)[0]).lease, 'guest-1')
       assert.equal(expectRecord(expectList(present(poll).body.pages)[0]).documentToken, 'doc-1')
-      // No page is authorized yet, so the command is refused rather than executed.
+      // The Host supplied no binding, so the runtime refuses the command.
       const result = browser.calls.find(call => call.route === ROUTES.result)
       assert.notEqual(result, undefined)
       assert.equal(present(result).body.outcome, 'failed')
-      assert.equal(expectRecord(present(result).body.error).code, 'not_authorized')
+      assert.equal(expectRecord(present(result).body.error).code, 'page_unavailable')
       assert.equal(present(result).body.connectionGeneration, 3)
       assert.equal(present(result).body.epoch, 2)
       assert.equal(present(result).body.sequence, 7)
@@ -204,11 +192,11 @@ describe('panel command loop', () => {
     const browser = fakeBrowser({
       desktop: { protocolVersion: 1 },
       elements: [guest()],
-      responses: { [ROUTES.poll]: { ok: true, value: { protocolVersion: 4, task:TASK_VIEW, commands: [], dropped: [] } } },
+      responses: { [ROUTES.poll]: { ok: true, value: { protocolVersion: 5, task:TASK_VIEW, commands: [], dropped: [] } } },
     })
     try {
       const harness = createReactHarness()
-      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React) })
+      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React),runtime:browser.runtime })
       harness.render(Panel, { sessionId: 'session-1' })
       harness.runEffects()
       await new Promise(resolve => setTimeout(resolve, 50))
@@ -230,7 +218,7 @@ describe('panel command loop', () => {
     })
     try {
       const harness = createReactHarness()
-      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React) })
+      const Panel = createPanel({ React: harness.React, t, ui:fixturePanelUi(harness.React),runtime:browser.runtime })
       harness.render(Panel, { sessionId: 'session-1' })
       harness.runEffects()
       await new Promise(resolve => setTimeout(resolve, 50))
@@ -254,9 +242,9 @@ describe('panel command loop', () => {
 
 
 it('keeps an edit draft across polls, cancels locally, and rejects a revised scope before sending',async()=>{
- const browser=fakeBrowser({desktop:{protocolVersion:1},responses:{[ROUTES.poll]:{ok:true,value:{protocolVersion:4,task:TASK_VIEW,commands:[],agent:{id:'session-1',instance:'agent-a'}}}}})
+ const browser=fakeBrowser({desktop:{protocolVersion:1},responses:{[ROUTES.poll]:{ok:true,value:{protocolVersion:5,task:TASK_VIEW,commands:[],agent:{id:'session-1',instance:'agent-a'}}}}})
  try{
-  const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React)}),props={sessionId:'session-1'}
+  const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React),runtime:browser.runtime}),props={sessionId:'session-1'}
   harness.render(Panel,props);const cleanups=harness.runEffects();await new Promise<void>(resolve=>setImmediate(resolve))
   const click=(key:string)=>{const node=present(find(harness.render(Panel,props),row=>row.props['data-browser-flow-action']===key));(node.props.onClick as ()=>void)()}
   click('editTask')
@@ -266,32 +254,63 @@ it('keeps an edit draft across polls, cancels locally, and rejects a revised sco
   assert.equal(find(harness.render(Panel,props),row=>row.props['data-browser-flow-input']==='task-goal')?.props.value,'Unsaved draft')
   assert.equal(harness.runEffects().length,0,'presentation edits must not restart the polling effect')
   const requests=browser.calls.length;click('cancelEdit');assert.equal(browser.calls.length,requests)
-  click('editTask');browser.responses.set(ROUTES.poll,{ok:true,value:{protocolVersion:4,task:{...TASK_VIEW,task:{...TASK,scopeRevision:2}},commands:[]}});browser.ticks[0]();await new Promise<void>(resolve=>setImmediate(resolve))
+  click('editTask');browser.responses.set(ROUTES.poll,{ok:true,value:{protocolVersion:5,task:{...TASK_VIEW,task:{...TASK,scopeRevision:2}},commands:[]}});browser.ticks[0]();await new Promise<void>(resolve=>setImmediate(resolve))
   const beforeRevision=browser.calls.length
-  click('task-revise');assert.equal(browser.calls.length,beforeRevision,'stale revision must not revoke or send a request')
+  click('task-revise');assert.equal(browser.calls.length,beforeRevision,'stale revision must not stop or send a request')
   assert.equal(find(harness.render(Panel,props),row=>row.props['data-browser-flow-action']==='task-revise')?.props.disabled,true)
   for(const dispose of cleanups)dispose()
  }finally{browser.restore()}
 })
 it('displays no live Agent for an explicit null Agent response',async()=>{
- const browser=fakeBrowser({desktop:{protocolVersion:1},elements:[guest()],responses:{[ROUTES.poll]:{ok:true,value:{protocolVersion:4,task:TASK_VIEW,agent:null,commands:[]}}}})
+ const browser=fakeBrowser({desktop:{protocolVersion:1},elements:[guest()],responses:{[ROUTES.poll]:{ok:true,value:{protocolVersion:5,task:TASK_VIEW,agent:null,commands:[]}}}})
  try{
-  const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React)});harness.render(Panel,{sessionId:'session-1'});const cleanups=harness.runEffects();await new Promise<void>(resolve=>setImmediate(resolve))
-  const tree=harness.render(Panel,{sessionId:'session-1'});assert.ok(find(tree,row=>row.children.includes('noAgent')));assert.equal(find(tree,row=>row.props['data-browser-flow-action']==='authorize')?.props.disabled,true)
+  const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React),runtime:browser.runtime});harness.render(Panel,{sessionId:'session-1'});const cleanups=harness.runEffects();await new Promise<void>(resolve=>setImmediate(resolve))
+  const tree=harness.render(Panel,{sessionId:'session-1'});assert.ok(find(tree,row=>row.children.includes('noAgent')));assert.equal(find(tree,row=>row.props['data-browser-flow-action']==='authorize'),undefined)
   for(const cleanup of cleanups)cleanup()
  }finally{browser.restore()}
 })
 it('does not display a previous Session draft or accept its late task response',async()=>{
  let resolveAnswer:(answer:unknown)=>void=()=>{throw new Error('request not started')}
  const response=new Promise<unknown>(resolve=>{resolveAnswer=resolve})
- const browser=fakeBrowser({desktop:{protocolVersion:1},responses:{[ROUTES.authorize]:response}})
+ const browser=fakeBrowser({desktop:{protocolVersion:1},responses:{[ROUTES.task]:response,[ROUTES.poll]:{ok:true,value:{protocolVersion:5,task:null,binding:null,commands:[],agent:{id:'session-1',instance:'agent-a'}}}}})
  try{
-  const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React)}),props={sessionId:'session-1'}
-  harness.render(Panel,props);harness.state[1]=true;harness.state[13]={goal:'Private A',origins:'https://example.test',definitionId:'',workflowRef:''}
+  const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React),runtime:browser.runtime}),props={sessionId:'session-1'}
+  harness.render(Panel,props);const cleanups=harness.runEffects();await browser.runtime.refresh()
+  const goal=present(find(harness.render(Panel,props),row=>row.props['data-browser-flow-input']==='task-goal'))
+  ;(goal.props.onChange as (event:{target:{value:string}})=>void)({target:{value:'Private A'}})
   const open=present(find(harness.render(Panel,props),row=>row.props['data-browser-flow-action']==='task-open'));(open.props.onClick as ()=>void)()
   const next={sessionId:'session-2'};const switched=harness.render(Panel,next)
   assert.ok(!JSON.stringify(switched).includes('Private A'))
+  const nextCleanups=harness.runEffects()
   resolveAnswer({ok:true,value:TASK_VIEW});await new Promise<void>(resolve=>setImmediate(resolve))
   assert.equal(find(harness.render(Panel,next),row=>row.props['data-browser-flow-task-identity']!==undefined),undefined)
+  for(const cleanup of [...cleanups,...nextCleanups])cleanup()
+ }finally{browser.restore()}
+})
+
+it('renders and unmounts without starting or stopping the plugin runtime',async()=>{
+ const browser=fakeBrowser({desktop:{protocolVersion:1},elements:[guest()],start:false})
+ try{
+  const harness=createReactHarness(),Panel=createPanel({React:harness.React,t,ui:fixturePanelUi(harness.React),runtime:browser.runtime})
+  harness.render(Panel,{sessionId:'session-1'});const cleanups=harness.runEffects();await browser.runtime.refresh()
+  assert.equal(browser.calls.length,0,'opening the panel does not enable a disabled plugin')
+  browser.runtime.start();await browser.runtime.refresh()
+  for(const cleanup of cleanups)cleanup()
+  const before=browser.calls.length;await browser.runtime.refresh()
+  assert.ok(browser.calls.length>before,'closing the panel does not stop an enabled plugin')
+ }finally{browser.restore()}
+})
+
+it('executes the first Host-bound command without a panel action and preserves the dispatch identity',async()=>{
+ const executed:string[]=[],browser=fakeBrowser({desktop:{protocolVersion:1},elements:[guest({executed})],responses:{
+  [ROUTES.poll]:{ok:true,value:{protocolVersion:5,task:TASK_VIEW,agent:{id:'session-1',instance:'agent-a'},binding:{task:TASK,controlLeaseId:'lease-1',lease:'guest-1',partition:'part-1',tabId:'tab-1',documentToken:'doc-1',connectionGeneration:1,epoch:2,nextSequence:7,origins:['https://example.test']},commands:[{protocolVersion:5,task:TASK,id:'automatic-first',leaseId:'lease-1',connectionGeneration:1,epoch:2,sequence:7,deadlineAt:10000,budgetMs:10000,op:{kind:'observe',maxChars:100,maxNodes:5}}]}},
+  [ROUTES.result]:{ok:true,value:{settled:'automatic-first'}}
+ }})
+ try{
+  await browser.runtime.refresh()
+  const result=present(browser.calls.find(row=>row.route===ROUTES.result))
+  assert.equal(result.body.outcome,'ok');assert.equal(result.body.connectionGeneration,1);assert.equal(result.body.epoch,2);assert.equal(result.body.sequence,7)
+  assert.equal(executed.filter(source=>source!==PAGE_CODE.identity).length,1)
+  assert.equal(browser.calls.some(row=>/authorize|revoke/.test(row.route)),false)
  }finally{browser.restore()}
 })

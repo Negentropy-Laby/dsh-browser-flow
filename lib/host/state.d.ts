@@ -12,6 +12,7 @@ export type PanelConnection = {
     sessionId: string;
     pages: PanelPage[];
     lastSeen: number;
+    retiredDocuments?: Map<string, string>;
 };
 export type CommandEntry = {
     id: string;
@@ -49,6 +50,7 @@ export type ControlLease = {
     lease: string;
     partition: string;
     documentToken: string;
+    origin?: string;
     tabId: string;
     epoch: number;
     state: "active" | "revoked";
@@ -102,7 +104,7 @@ export declare function createControlState(options?: {
     };
     connectionsFor: (sessionId: string) => PanelConnection[];
     expireIdleConnections: (idleMs: number) => string[];
-    authorize: (input: {
+    bindPage: (input: {
         connectionInstanceId: string;
         connectionGeneration: number;
         task?: import("./task-scope.ts").RunScope | undefined;
@@ -151,7 +153,8 @@ export declare function createControlState(options?: {
                 tabId: string;
                 url: string;
                 title: string;
-                authorized: boolean;
+                pageId: string;
+                bound: boolean;
             }[];
         };
     };
@@ -176,13 +179,6 @@ export declare function createControlState(options?: {
         controlLeaseId?: string | undefined;
         sessionId?: string | undefined;
     }, reason: string) => {
-        ok: false;
-        error: {
-            code: string;
-            message: string;
-            details?: Record<string, unknown>;
-        };
-    } | {
         ok: true;
         value: {
             revoked: string[];

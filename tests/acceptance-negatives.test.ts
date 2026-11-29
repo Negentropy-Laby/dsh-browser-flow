@@ -66,7 +66,7 @@ async function call(route: import('../src/index.ts').FetchRoute, body: unknown) 
   const request = new Request('http://host.test/', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 4, ...body } : body),
+    body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 5, ...body } : body),
   })
   const response = await route.fetch(request)
   return { status: response.status, body: await response.json() }
@@ -79,29 +79,26 @@ const LIVE_AGENT = { id: 'session-1', session: { id: 'session-1' } }
 const PAGE = { lease: 'guest-1', partition: 'part-1', url: 'https://a.test/x', documentToken: 'doc-a', tabId: 'tab-1' }
 
 /**
- * Register a panel and authorize the page.
+ * Register a runtime connection and bind the page.
  * @param {object} host - harness.
- * @returns {Promise<object>} the authorization body.
+ * @returns {Promise<object>} the binding body.
  */
-async function authorized(host: ReturnType<typeof makeHost>) {
+async function bound(host: ReturnType<typeof makeHost>) {
   await bindTestTask(host.service,'session-1',[new URL(PAGE.url).origin])
   const hello = await call(present(host.routes.get('POST /api/browser-flow/hello')), {
-    kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: 'session-1',
+    kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: 'session-1',
     panel: { instanceId: 'panel-1', pages: [PAGE] },
   })
   assert.equal(hello.status, 200)
-  const authorize = await call(present(host.routes.get('POST /api/browser-flow/authorize')), {
-    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
-    lease: PAGE.lease, partition: PAGE.partition, documentToken: PAGE.documentToken, tabId: PAGE.tabId,
-  })
-  assert.equal(authorize.status, 200, JSON.stringify(authorize.body))
-  return authorize.body.value
+  const caller=host.service.resolveCaller({agent:host.agents.get('session-1')});assert.equal(caller.ok,true)
+  const bound=host.service.ensureBinding(caller.value);assert.equal(bound.ok,true)
+  return present(host.service.panelBinding('panel-1',1,'session-1'))
 }
 
-describe('R01: the invalidate route actually retires an authorization', () => {
+describe('R01: the invalidate route actually retires a binding', () => {
   it('accepts the documented four-field body and retires the lease', async () => {
     const host = makeHost()
-    const lease = await authorized(host)
+    const lease = await bound(host)
     const answer = await call(present(host.routes.get('POST /api/browser-flow/invalidate')), {
       instanceId: 'panel-1', connectionGeneration: 1, lease: PAGE.lease, event: 'cross_origin_navigation',
     })
@@ -114,12 +111,12 @@ describe('R01: the invalidate route actually retires an authorization', () => {
 
   it('refuses a tool call under a retired lease after a cross-origin navigation', async () => {
     const host = makeHost()
-    await authorized(host)
+    await bound(host)
     await call(present(host.routes.get('POST /api/browser-flow/invalidate')), {
       instanceId: 'panel-1', connectionGeneration: 1, lease: PAGE.lease, event: 'cross_origin_navigation',
     })
-    const observe = host.tools.get('browser_observe')
-    const outcome = await present(observe).execute({}, { agent: host.agents.get('session-1'),signal:new AbortController().signal })
+    const act = host.tools.get('browser_act')
+    const outcome = await present(act).execute({action:'click',documentToken:'doc-a',elementRef:'el-1'}, { agent: host.agents.get('session-1'),signal:new AbortController().signal })
     assert.equal(outcome.ok, false, 'a retired lease must not serve a tool call')
     assert.ok(
       ['not_authorized', 'revoked', 'stale_observation'].includes(outcome.error.code),
@@ -129,7 +126,7 @@ describe('R01: the invalidate route actually retires an authorization', () => {
 
   it('keeps the page listed after invalidation, so it stays usable', async () => {
     const host = makeHost()
-    await authorized(host)
+    await bound(host)
     await call(present(host.routes.get('POST /api/browser-flow/invalidate')), {
       instanceId: 'panel-1', connectionGeneration: 1, lease: PAGE.lease, event: 'page_destroyed',
     })
@@ -141,7 +138,7 @@ describe('R01: the invalidate route actually retires an authorization', () => {
 
   it('refuses an invalidation from a stale connection generation', async () => {
     const host = makeHost()
-    await authorized(host)
+    await bound(host)
     const answer = await call(present(host.routes.get('POST /api/browser-flow/invalidate')), {
       instanceId: 'panel-1', connectionGeneration: 2, lease: PAGE.lease, event: 'cross_origin_navigation',
     })
@@ -153,7 +150,7 @@ describe('R01: the invalidate route actually retires an authorization', () => {
 describe('R01/§6.3: the invalidate route carries the document the panel now shows', () => {
   it('adopts the reported document when the Host keeps the grant', async () => {
     const host = makeHost()
-    await authorized(host)
+    await bound(host)
     const invalidated = await call(present(host.routes.get('POST /api/browser-flow/invalidate')), {
       instanceId: 'panel-1', connectionGeneration: 1, lease: PAGE.lease,
       event: 'same_origin_navigation', documentToken: 'doc-b',
@@ -174,7 +171,7 @@ describe('R01/§6.3: the invalidate route carries the document the panel now sho
 
   it('refuses a non-string document token instead of guessing', async () => {
     const host = makeHost()
-    await authorized(host)
+    await bound(host)
     const refused = await call(present(host.routes.get('POST /api/browser-flow/invalidate')), {
       instanceId: 'panel-1', connectionGeneration: 1, lease: PAGE.lease,
       event: 'same_origin_navigation', documentToken: 42,
@@ -182,4 +179,16 @@ describe('R01/§6.3: the invalidate route carries the document the panel now sho
     assert.equal(refused.status, 400, 'a malformed token is a protocol violation, not a silent default')
     assert.equal(refused.body.error.code, 'protocol_violation')
   })
+})
+
+it('only v5 invalidations can retire a live binding',async()=>{
+  const host=makeHost(),lease=await bound(host),route=present(host.routes.get('POST /api/browser-flow/invalidate'))
+  const fields={instanceId:'panel-1',connectionGeneration:1,lease:PAGE.lease,event:'page_destroyed'}
+  for(const protocolVersion of [4,undefined]){
+    const response=await call(route,{...fields,protocolVersion})
+    assert.equal(response.status,400)
+    assert.equal(response.body.error.code,'protocol_violation')
+    assert.equal(host.service.panelBinding('panel-1',1,'session-1')?.controlLeaseId,lease.controlLeaseId)
+  }
+  assert.equal((await call(route,fields)).body.value.affected.length,1)
 })

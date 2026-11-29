@@ -39,6 +39,7 @@ export type TaskData = {
     storageIssue?: string;
     checkedProofs?: Map<string, import("./task-criteria.ts").CheckedProof>;
     evidenceIssues?: string[];
+    unverifiedGoals?: string[];
     liveDocumentToken?: string;
     waiting?: import("./task-wait.ts").UserWait;
     waitInput?: {
@@ -52,7 +53,7 @@ export type TaskAccess = {
 };
 
 /** Profile-owned task store. Durable ownership never grants page control or replays commands. */
-import { graphInput, taskView } from './task-projections.ts'
+import { constraintSources, graphInput, taskView } from './task-projections.ts'
 import { taskFacts, taskReferences, taskCoverage, currentRunReferences } from './task-facts.ts'
 import { pageIdentity, resourceDescriptor, eventResourceDescriptor } from './task-resources.ts'
 import { GraphError } from './graph/protocol.ts'
@@ -238,8 +239,8 @@ tail: Promise<void>;
       if (snapshot && !workflow) throw new TaskError('definition_unavailable','select an available workflow in this definition')
       if(!snapshot&&(raw.workflowRef!==undefined&&!['generic','exploration'].includes(String(raw.workflowRef))))throw new TaskError('invalid_request','choose generic compatibility or exploration for a task without a definition')
       if(!snapshot&&raw.workflowRef!=='generic'&&(!raw.goal.trim()||(raw.criteria as string[]|undefined)?.some(c=>!c.trim())))throw new TaskError('invalid_request','exploration goals and conditions cannot be blank')
-      const origins=snapshot?.definition.origins ?? raw.origins
-      if (!validOrigins(origins) || (snapshot && raw.origins !== undefined)) throw new TaskError('invalid_request','supply exact allowed origins for a generic task')
+      const origins=snapshot?.definition.origins ?? (raw.origins===undefined?[]:raw.origins)
+      if (!validOrigins(origins,!snapshot) || (snapshot && raw.origins !== undefined)) throw new TaskError('invalid_request','task scope accepts exact HTTP(S) origins; omit it for this Session’s ordinary web pages')
       const taskId=('task-'+randomUUID() as import('./task-scope.ts').TaskId)
       const scope={profileId:this.profileId,taskId,ownerSessionId:sessionId,scopeRevision:1}
        const manifest: Manifest={schemaVersion:(!snapshot&&raw.workflowRef!=='generic')?EXPLORATION_FORMAT_VERSION:TASK_FORMAT_VERSION,scope,runId:('run-'+randomUUID() as import('./task-scope.ts').RunId),workflowRef:workflow?.id ?? (raw.workflowRef==='generic'?'generic':'exploration'),goal:raw.goal,constraints:((raw.constraints ?? []) as string[]),criteria:((raw.criteria ?? []) as string[]),origins:[...origins],adapter:snapshot?.definition.adapter ?? 'generic',adapterVersion:1,
@@ -297,7 +298,7 @@ tail: Promise<void>;
     if(creationFailure)throw creationFailure
     const taskId=this.bindings.get(sessionId)
     const data=taskId ? this.tasks.get(taskId) : undefined
-    if(!data && taskId)throw new TaskError('task_unavailable','this Session retains its original task ownership, but the history cannot be decoded; revoke and hand off')
+    if(!data && taskId)throw new TaskError('task_unavailable','this Session retains its original task ownership, but the history cannot be decoded; preserve the task directory and restore a verified copy before reopening this task')
     if (!data || (requested !== undefined && (!validTaskScope(requested) || !sameTaskScope(requested,data.manifest.scope)))) throw new TaskError('task_not_bound','no accessible task binding; create or open this Session’s own task in the panel')
     return this.access(data)
   }
@@ -311,26 +312,27 @@ tail: Promise<void>;
   openTask(access: TaskAccess,write: boolean=false) : TaskData {
     const data=this.handles.get(access)
     if (!data || !sameRunScope(access.run,{...data.manifest.scope,runId:data.manifest.runId,workflowRef:data.manifest.workflowRef}) || this.closed) throw new TaskError('task_not_bound','task binding is no longer current')
-    if(write && data.readOnly)throw new TaskError('task_read_only','this task uses unsupported or legacy storage; read its history, revoke and hand off in a new Session')
-    if(write && !this.writable)throw new TaskError('task_unavailable','task storage is read-only; only read, revoke and hand off')
-    if(write && (data.blocked || data.unhealthy)) throw new TaskError('task_write_blocked','this task has an unknown write or damaged log; only read, revoke and hand off')
-    if(write && data.state !== 'active') throw new TaskError('task_write_blocked','this task is ended or awaiting user action; only read, revoke and hand off')
+    if(write && data.readOnly)throw new TaskError('task_read_only','this task uses unsupported or legacy storage; read its history, release the page and hand off in a new Session')
+    if(write && !this.writable)throw new TaskError('task_unavailable','task storage is read-only; only read, release the page and hand off')
+    if(write && (data.blocked || data.unhealthy)) throw new TaskError('task_write_blocked','this task has an unknown write or damaged log; only read, release the page and hand off')
+    if(write && data.state !== 'active') throw new TaskError('task_write_blocked','this task is ended or awaiting user action; only read, release the page and hand off')
     return data
   }
   /** @param {TaskAccess} access - verified task. @param {string} url - actual page address. @returns {void} allowed source with supported adapter version. */
   assertPage(access: TaskAccess,url: string) : void {
     const data=this.openTask(access)
-    let origin
-    try {origin=new URL(url).origin}catch{throw new TaskError('task_scope_mismatch','page is outside the task’s allowed sites')}
+    let parsed:URL
+    try {parsed=new URL(url)}catch{throw new TaskError('task_scope_mismatch','page is outside the task’s supported sites')}
     if(data.readOnly)throw new TaskError('task_read_only','legacy history cannot acquire new page control; use a new Session')
-    if(data.manifest.adapterVersion!==1 || !data.manifest.origins.includes(origin))throw new TaskError('task_scope_mismatch','page is outside the task’s supported sites')
+    const unrestricted=data.manifest.adapter==='generic'&&data.manifest.definitionId===undefined&&data.manifest.origins.length===0
+    if(data.manifest.adapterVersion!==1 || !['http:','https:'].includes(parsed.protocol) || (!unrestricted&&!data.manifest.origins.includes(parsed.origin)))throw new TaskError('task_scope_mismatch','page is outside the task’s supported sites')
   }
   /** @param {TaskData} data - private task. @param {string} type - event category. @param {Record<string,unknown>} payload - bounded event facts. @returns {Promise<TaskEvent>} durable append. */
   async appendOwned(data: TaskData,type: string,payload: Record<string, unknown>) : Promise<TaskEvent> {
-    if(data.readOnly)throw new TaskError('task_read_only','legacy task history is immutable; read, revoke and hand off')
+    if(data.readOnly)throw new TaskError('task_read_only','legacy task history is immutable; read, release the page and hand off')
     if(!validTaskTransition(data.manifest,data.state,type))throw new TaskError('task_write_blocked','this task has ended; start a new task in another Session')
     if((type==='created'&&data.events.length!==0)||!validTaskEvent(type,payload,data.manifest,data.pendingWrite,data.waiting,data.waitInput))throw new TaskError('invalid_request','unsupported task event or invalid event payload')
-    if(!this.writable && data.events.length>0)throw new TaskError('task_unavailable','task storage has no writer; only read, revoke and hand off')
+    if(!this.writable && data.events.length>0)throw new TaskError('task_unavailable','task storage has no writer; only read, release the page and hand off')
     if(data.unhealthy)throw new TaskError('task_storage_failed','the task journal is damaged; do not write again')
     if(type==='exploration')assertExplorationChange(data,payload.changes as unknown as import('./task-exploration.ts').ExplorationChange)
     const unsigned={schemaVersion:data.manifest.schemaVersion??TASK_FORMAT_VERSION,seq:data.events.length+1,prev:data.events.at(-1)?.hash ?? '',type,data:payload}
@@ -346,8 +348,9 @@ tail: Promise<void>;
       try {await handle.writeFile(bytes);await handle.sync()}finally{await handle.close()}
       data.events.push(event)
       this.reduce(data,event)
+      if(type==='exploration'||(type==='asset'&&(payload.kind==='file'||payload.kind==='page')))this.updateGoalEvidence(data)
       return event
-    }catch(error){data.unhealthy=true;data.blocked=true;throw new TaskError('task_storage_failed','task log could not be synchronized; writes are blocked, revoke and hand off')}
+    }catch(error){data.unhealthy=true;data.blocked=true;throw new TaskError('task_storage_failed','task log could not be synchronized; writes are blocked, release the page and hand off')}
   }
   /** @param {TaskData} data - recovered or live task. @param {TaskEvent} event - validated event. @returns {void} monotonic state projection. */
   reduce(data: TaskData,event: TaskEvent) : void {
@@ -359,7 +362,10 @@ tail: Promise<void>;
       if(event.data.outcome==='unknown_outcome')data.blocked=true
       if(data.pendingWrite===event.data.attemptId)delete data.pendingWrite
     }
-    if(event.type==='revise' && record(event.data.manifest))data.manifest=(event.data.manifest as Manifest)
+    if(event.type==='revise' && record(event.data.manifest)){
+      data.manifest=event.data.manifest as Manifest
+      delete data.unverifiedGoals
+    }
     if(event.type==='exploration'&&record(event.data.changes)&&event.data.changes.completed===true)data.state='completed'
     if(event.type==='status' && typeof event.data.state==='string')data.state=event.data.state
   }
@@ -369,7 +375,7 @@ tail: Promise<void>;
   beginAttempt(access: TaskAccess,action: string) : Promise<string> {
     return this.serial(async()=>{
       const data=this.openTask(access,true)
-      if(data.waiting&&!['prepare_file','confirm_file'].includes(action))throw new TaskError('awaiting_user','this task awaits user input; inspect view=task, read safely, revoke or hand off')
+      if(data.waiting&&!['prepare_file','confirm_file'].includes(action))throw new TaskError('awaiting_user','this task awaits user input; inspect view=task, read safely, release the page or hand off')
       if(data.pendingWrite)throw new TaskError('task_busy','another write is pending in this task')
       const currentIntent=isExploration(data.manifest)?explorationState(data).currentIntent:undefined
       if(isExploration(data.manifest)&&!currentIntent&&!['prepare_file','confirm_file'].includes(action))throw new TaskError('task_busy','claim one exploration intent before operating the page')
@@ -386,7 +392,7 @@ tail: Promise<void>;
   }
   /** @param {TaskAccess} access - current owner. @returns {void} page mutations require no outstanding human dependency. */
   assertReady(access: TaskAccess) : void {
-    if(this.openTask(access,true).waiting)throw new TaskError('awaiting_user','this task awaits user input; inspect view=task, read safely, revoke or hand off')
+    if(this.openTask(access,true).waiting)throw new TaskError('awaiting_user','this task awaits user input; inspect view=task, read safely, release the page or hand off')
   }
   /** @param {TaskAccess} access - owner. @param {import('./task-wait.ts').UserWaitRequest} request - model declaration. @returns {Promise<import('./task-wait.ts').UserWait>} synchronized wait; identical repeats do not append. */
   declareWait(access: TaskAccess,request: unknown) : Promise<import('./task-wait.ts').UserWait> {
@@ -414,7 +420,7 @@ tail: Promise<void>;
       if(!waiting||data.state!=='active'||waitId!==waiting.id)throw new TaskError('task_not_bound','the user dependency is inaccessible or no longer current')
       if(data.pendingWrite)throw new TaskError('task_busy','a preparation is still pending')
       const verified=['page_authorization','file_input','file_confirmation'].includes(waiting.kind)
-      if(verified ? !data.waitInput||!current(waiting.kind,data.waitInput.inputRef) : !text(userInput,1000)||!userInput.trim())throw new TaskError('awaiting_user','supply the requested new input before resuming; an acknowledgement cannot replace page or file authorization')
+      if(verified ? !data.waitInput||!current(waiting.kind,data.waitInput.inputRef) : !text(userInput,1000)||!userInput.trim())throw new TaskError('awaiting_user','supply the requested new input before resuming; an acknowledgement cannot replace the current page binding or selected file')
       await this.appendOwned(data,'wait_resolved',{waitId,source:verified?'host_verified':'user_declared',...(verified?{inputRef:data.waitInput?.inputRef}:{userInput}),run:access.run})
     })
   }
@@ -436,9 +442,9 @@ tail: Promise<void>;
       if(data.readOnly)throw new TaskError('task_read_only','legacy task history cannot be revised; use a new Session')
       if(!validTaskTransition(data.manifest,data.state,'revise'))throw new TaskError('task_write_blocked','this task has ended; start a new task in another Session')
       if(data.waiting)throw new TaskError('awaiting_user','resolve the current human dependency or hand off before revising')
-      if(data.pendingWrite)throw new TaskError('task_busy','a write is pending; revoke control and hand off before revising')
+      if(data.pendingWrite)throw new TaskError('task_busy','a write is pending; release the page and hand off before revising')
       if(!record(raw)||Object.keys(raw).some(key=>!['goal','constraints','criteria','origins','newRun'].includes(key)) || (raw.goal!==undefined&&!text(raw.goal,2000))
-        || (raw.constraints!==undefined&&!conditions(raw.constraints)) || (raw.criteria!==undefined&&!conditions(raw.criteria)) || (raw.origins!==undefined&&(!validOrigins(raw.origins)||data.manifest.adapter!=='generic')))throw new TaskError('invalid_request','task revision must be bounded and cannot change its adapter or definition')
+        || (raw.constraints!==undefined&&!conditions(raw.constraints)) || (raw.criteria!==undefined&&!conditions(raw.criteria)) || (raw.origins!==undefined&&(!validOrigins(raw.origins,data.manifest.definitionId===undefined)||data.manifest.adapter!=='generic')))throw new TaskError('invalid_request','task revision must be bounded and cannot change its adapter or definition')
       const manifest={...data.manifest,scope:{...data.manifest.scope,scopeRevision:data.manifest.scope.scopeRevision+1},runId:('run-'+randomUUID() as import('./task-scope.ts').RunId),
         ...(raw.goal===undefined?{}:{goal:raw.goal}),...(raw.constraints===undefined?{}:{constraints:(raw.constraints as string[])}),...(raw.criteria===undefined?{}:{criteria:(raw.criteria as string[])}),...(raw.origins===undefined?{}:{origins:(raw.origins as string[])})}
       await this.appendOwned(data,'revise',{manifest})
@@ -447,19 +453,28 @@ tail: Promise<void>;
       return this.access(data)
     })
   }
+  /** Recheck the originals after graph work if their files or the journal changed in flight. */
+  private async projectionEvidence(access: TaskAccess, data: TaskData): Promise<()=>Promise<void>> {
+    let current: (()=>Promise<boolean>)|undefined
+    if(data.manifest.schemaVersion===3)await this.refreshEvidence(access,verify=>{current=verify})
+    return async()=>{if(!current||!await current())await this.refreshEvidence(access)}
+  }
   /** @param {TaskAccess} access - capability. @param {number} budget - projection character limit. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<Record<string,unknown>>} current Host facts and optional derived graph. */
   async view(access: TaskAccess,budget: number,signal: AbortSignal | undefined=undefined) : Promise<ReturnType<typeof taskView>> {
     if(!Number.isSafeInteger(budget)||budget<=0)throw new TaskError('invalid_request','task view budget must be a positive safe integer')
     const data=this.openTask(access)
     data.liveDocumentToken=this.controlDocument?.(access)
+    const verifyEvidence=await this.projectionEvidence(access,data)
     const input=graphInput(data,this.graphConfig),hash=graphHash(JSON.stringify(input))
     let derived,reason=data.readOnly?'task_read_only':data.unhealthy?'task_unhealthy':'subprocess_unavailable'
     const current=()=>{try{const now=this.openTask(access);now.liveDocumentToken=this.controlDocument?.(access);return graphHash(JSON.stringify(graphInput(now,this.graphConfig)))===hash}catch{return false}}
     try{if(this.graph&&!data.readOnly&&!data.unhealthy){derived=await this.graph.project(input,budget,current,signal);reason='ready'}}catch(error){reason=error instanceof GraphError?error.code:'graph_failed'}
     this.openTask(access);data.liveDocumentToken=this.controlDocument?.(access)
-    await this.refreshEvidence(access)
+    await verifyEvidence()
     if(derived&&!current()){derived=undefined;reason='stale_projection'}
-    return taskView(data,budget,derived,reason,this.writable,derived?graphProjectionId(hash):undefined,this.graph?.cleanup(access.scope.taskId))
+    const view=taskView(data,budget,derived,reason,this.writable,derived?graphProjectionId(hash):undefined,this.graph?.cleanup(access.scope.taskId))
+    if(data.manifest.schemaVersion===3&&JSON.stringify(view).length>budget)throw new TaskError('invalid_request','increase the task view budget to include its required safety state')
+    return view
   }
   /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} value - private original facts. @returns {Promise<string>} task-local evidence reference. */
   async proof(access: TaskAccess,value: Record<string, unknown>) : Promise<string> {
@@ -509,7 +524,7 @@ tail: Promise<void>;
     }finally{await handle.close()}
   }
   /** @param {TaskAccess} access - owner. @returns {Promise<void>} request-local verification and final content recheck of each unique original, fenced to the exact run and journal position. */
-  async refreshEvidence(access: TaskAccess) : Promise<void> {
+  async refreshEvidence(access: TaskAccess,verified?:(current:()=>Promise<boolean>)=>void) : Promise<void> {
     const data=this.openTask(access),events=data.events.slice(),version=events.length,tail=events.at(-1)?.hash,token=Symbol()
     this.evidenceReads.set(data,token)
     const checked=new Map<string,import('./task-criteria.ts').CheckedProof>(),issues=new Set<string>()
@@ -536,7 +551,11 @@ tail: Promise<void>;
           if(!Array.isArray(value.files)||value.files.length>(value.kind==='structured_check'?EXPLORATION_LIMITS.sources:2))throw new Error('task-evidence-files')
           for(const item of value.files){if(!validArtifact(item)||!item.path.startsWith('evidence/'+access.run.runId+'/')||files.has(item.role))throw new Error('task-evidence-file');files.set(item.role,await read(item,used))}
         }
-        checked.set(row.id,{value,files})
+        const proof:import('./task-criteria.ts').CheckedProof={value,files}
+        if(data.manifest.schemaVersion===3&&value.kind==='structured_check'){
+          proof.freshness=await this.currentAssertion(data,proof,ref=>read(ref,used))
+        }
+        checked.set(row.id,proof)
       }catch(error){void error;issues.add(row.id)}
     }
     const changed=new Set<string>()
@@ -554,6 +573,20 @@ tail: Promise<void>;
       throw new TaskError('task_busy','task history changed during evidence verification; read the current task again')
     }
     data.checkedProofs=checked;data.evidenceIssues=[...issues]
+    this.updateGoalEvidence(data)
+    verified?.(async()=>{
+      for(const {ref,state} of reads.values()){
+        try{if(!sameArtifactState(state,await this.artifactState(data,ref)))return false}catch{return false}
+      }
+      return this.openTask(access)===data&&this.evidenceReads.get(data)===token&&data.events.length===version&&data.events.at(-1)?.hash===tail
+    })
+  }
+  private updateGoalEvidence(data:TaskData){
+    if(data.manifest.schemaVersion===3){
+      const state=explorationState(data)
+      data.unverifiedGoals=[...state.nodes.values()].filter(n=>n.kind==='goal'&&n.state==='met'&&
+        !proofAvailable(state,n.id,(id,refs)=>this.checkPassed(data,id,refs))).map(n=>n.id)
+    }
   }
   /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} result - trusted validator result. @param {string} proofRef - private original reference. @returns {Promise<string>} independently checked current verdict. */
   async verdict(access: TaskAccess,result: Record<string, unknown>,proofRef: string) : Promise<string> {
@@ -599,12 +632,62 @@ tail: Promise<void>;
     const value=immutableValue(this.parseSource(source,bytes)),text=JSON.stringify(value),result=Object.freeze({value,text})
     this.derived.set(key,data.manifest.scope.taskId,result,Buffer.byteLength(text)*2);return result
   }
+  /** Match sources only using the Host identity inside this run. */
+  private comparableSources(data:TaskData, refs:string[]) {
+    const resources=currentResources(data),run=explorationRun(data)
+    return refs.map(original=>{
+      const asset=taskAsset(data,original,true)
+      if(!asset)return {original,latest:null}
+      const descriptor=eventResourceDescriptor(asset,run)
+      const coverage=(event:TaskEvent)=>{
+        const value=event.data.data
+        if(!record(value)||value.contextOnly===true)return undefined
+        if(event.data.kind==='file')return 'file'
+        const scope=value.observationScope
+        if(record(scope)&&['page','region','table'].includes(String(scope.view))&&(scope.target===null||typeof scope.target==='string'))return canonical([scope.view,scope.target])
+        // Historical partial observations record their view but omit the target.
+        if(value.view==='table'||value.view==='region')return String(event.data.id)
+        return canonical(['page',null])
+      }
+      const originalCoverage=coverage(asset)
+      const latest=descriptor.groupingReason==='host_identity'&&originalCoverage
+        ?resources.get(descriptor.id)?.snapshots.findLast(id=>{
+          const candidate=taskAsset(data,id,true)
+          return candidate!==undefined&&coverage(candidate)===originalCoverage
+        }):null
+      return {original,latest:latest??null}
+    })
+  }
+  /** Re-evaluate the original expression with the latest comparable observations. */
+  private async currentAssertion(data:TaskData,proof:import('./task-criteria.ts').CheckedProof,
+    read:(artifact:import('./task-criteria.ts').Artifact)=>Promise<Buffer>):Promise<NonNullable<typeof proof.freshness>> {
+    const assertion=proof.value.assertion
+    validateAssertion(assertion)
+    const compared=this.comparableSources(data,assertionRefs(assertion))
+    const values=new Map<string,unknown>()
+    try{
+      for(const {original,latest} of compared){
+        if(!latest)return {status:'unavailable',compared}
+        const source=this.originalSource(data,latest),prior=this.originalSource(data,original)
+        if(source.kind!==prior.kind||source.format!==prior.format)return {status:'unavailable',compared}
+        const bytes=latest===original?proof.files.get(original):await read(source.artifact)
+        if(!bytes)return {status:'unavailable',compared}
+        values.set(original,this.sourceDocument(data,source,bytes).value)
+      }
+      const passed=evaluateAssertion(assertion,values).passed
+      return {status:passed?'passed':'conflict',compared}
+    }catch{return {status:'unavailable',compared}}
+  }
   private assertionKey(data:TaskData,id:string):string {
     return canonical(['assertion-v1',explorationRun(data),id,taskAsset(data,id,true)?.data.data])
   }
   checkPassed(data:TaskData,id:string,evidenceRefs:string[]):boolean {
     const checked=data.checkedProofs?.get(id),v=checked?.value
     if(!v||!checked||v.kind!=='structured_check'||v.schemaVersion!==2||!validRunScope(v.run)||!sameRunScope(v.run,explorationRun(data))||!Array.isArray(v.sources)||!v.sources.length)return false
+    if(data.manifest.schemaVersion===3){
+      const fresh=checked.freshness
+      if(fresh?.status!=='passed'||canonical(fresh.compared)!==canonical(this.comparableSources(data,fresh.compared.map(source=>source.original))))return false
+    }
     try{
       const cached=this.derived.get<{refs:string[];passed:boolean}>(this.assertionKey(data,id))
       if(cached)return cached.refs.every(ref=>evidenceRefs.includes(ref))&&cached.passed
@@ -659,19 +742,48 @@ tail: Promise<void>;
           if(data.events.length!==version||data.events.at(-1)?.hash!==tail||this.evidenceReads.get(data)!==token)throw new TaskError('task_busy','task or evidence read changed before check publication; read the task again')
           data.checkedProofs=new Map(data.checkedProofs)
           if(available){
-            data.checkedProofs.set(checkRef,{value:proof.value,files})
-            data.evidenceIssues=(data.evidenceIssues??[]).filter(id=>id!==checkRef)
+            const checked:import('./task-criteria.ts').CheckedProof={value:proof.value,files}
+            if(data.manifest.schemaVersion===3){
+              const compared=this.comparableSources(data,assertionRefs(command.assertion))
+              if(compared.every(pair=>pair.latest===pair.original)){
+                checked.freshness={status:evaluation.passed?'passed':'conflict',compared}
+              }else{
+                const latestFiles:import('./task-criteria.ts').Artifact[]=[]
+                checked.freshness=await this.currentAssertion(data,checked,async artifact=>{
+                  latestFiles.push(artifact)
+                  return this.readArtifact(data,artifact)
+                })
+                try{
+                  for(const artifact of [...sources.map(source=>source.artifact),...latestFiles])await this.readArtifact(data,artifact)
+                }catch{available=false}
+                this.openTask(access)
+                if(data.events.length!==version||data.events.at(-1)?.hash!==tail||this.evidenceReads.get(data)!==token)throw new TaskError('task_busy','evidence changed before check publication')
+
+              }
+            }
+            if(available){
+              data.checkedProofs.set(checkRef,checked)
+              data.evidenceIssues=(data.evidenceIssues??[]).filter(id=>id!==checkRef)
+            }
             this.derived.set(this.assertionKey(data,checkRef),data.manifest.scope.taskId,{refs:sources.map(s=>s.ref),passed:evaluation.passed},JSON.stringify(sources.map(s=>s.ref)).length+32)
           }else{data.checkedProofs.delete(checkRef);data.evidenceIssues=[...new Set([...(data.evidenceIssues??[]),checkRef])]}
         }
-        if(checkRef){const available=data.checkedProofs?.get(checkRef);planned.result.status=available?this.checkPassed(data,checkRef,assertionRefs(command.assertion as import('./exploration-checks.ts').Assertion))?'passed':'failed':'unavailable';planned.result.ruleSource='agent';planned.result.evaluation=available?.value.evaluation??null}
+        if(checkRef){const available=data.checkedProofs?.get(checkRef);planned.result.status=available&&available.freshness?.status!=='unavailable'?this.checkPassed(data,checkRef,assertionRefs(command.assertion as import('./exploration-checks.ts').Assertion))?'passed':'failed':'unavailable';planned.result.ruleSource='agent';planned.result.evaluation=available?.value.evaluation??null
+          if(data.manifest.schemaVersion===3)planned.result.freshness=available?.freshness?.status??'unavailable'
+        }
         if(planned.changes.completed){
           if(taskFacts(data).criteria.some(c=>c.source==='code_verified'&&c.status!=='passed'))throw new TaskError('invalid_request','required trusted conditions remain unverified')
           const state=explorationState(data)
           for(const goal of state.nodes.values())if(goal.kind==='goal'&&goal.id!==command.goal_id){
-            if(!proofAvailable(state,goal.id,(id,refs)=>this.checkPassed(data,id,refs)))throw new TaskError('invalid_request','an earlier goal proof is no longer available; re-establish it before completion')
+            if(!proofAvailable(state,goal.id,(id,refs)=>this.checkPassed(data,id,refs))){
+              if(data.manifest.schemaVersion===2)throw new TaskError('invalid_request','an earlier goal proof is no longer available; re-establish it before completion')
+              planned.changes.completed=false
+              planned.result.completionWithheld=true
+              planned.result.unverifiedGoals=[...(data.unverifiedGoals??[])]
+              break
+            }
           }
-          beforeComplete(true)
+          if(planned.changes.completed)beforeComplete(true)
         }
         const result={...planned.result,requestId,...(planned.changes.completed?{state:'completed'}:{})}
         assertExplorationCapacity(payload(result))
@@ -689,7 +801,7 @@ tail: Promise<void>;
     const version=data.events.length
     await this.refreshEvidence(access)
     const state=explorationState(data),resources=currentResources(data)
-    const identity=graphProjectionId(hash(canonical([access.run,version,data.evidenceIssues??[],query.op,query.q??'',query.id??''])))
+    const identity=graphProjectionId(hash(canonical([access.run,version,data.evidenceIssues??[],data.unverifiedGoals??[],query.op,query.q??'',query.id??''])))
     if((query.before!==undefined&&!query.projectionId)||(query.projectionId!==undefined&&query.projectionId!==identity))throw new TaskError('task_not_bound','query projection changed; restart without a cursor')
     const limit=query.limit??20
     if(!Number.isSafeInteger(limit)||Number(limit)<1||Number(limit)>100||(query.q!==undefined&&(typeof query.q!=='string'||query.q.length>200))||(query.before!==undefined&&(typeof query.before!=='string'||query.before.length>200))||(query.id!==undefined&&(typeof query.id!=='string'||query.id.length>200)))throw new TaskError('invalid_request','invalid task query arguments')
@@ -784,7 +896,7 @@ tail: Promise<void>;
       currentProjection=this.semanticProjection(data,access.run,value)
       if((offset>0&&!projectionId)||(projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','semantic detail changed; restart from zero')
     }
-    else if(asset)value=asset.kind==='evidence'?{...asset,data:{sha256:asset.data.sha256,bytes:asset.data.bytes,originalAvailable:data.checkedProofs?.has(asset.id)??false}}:asset
+    else if(asset)value=asset.kind==='evidence'?{...asset,data:{sha256:asset.data.sha256,bytes:asset.data.bytes,originalAvailable:data.checkedProofs?.has(asset.id)??false,...(data.manifest.schemaVersion===3?{freshness:data.checkedProofs?.get(asset.id)?.freshness??null}:{})}}:asset
     else if(id==='exploration:guide'&&isExploration(data.manifest))value={text:EXPLORATION_GUIDE,source:'plugin_instructions'}
     else if(id==='waiting')value={current:data.state==='active'?data.waiting??null:null,history:data.events.filter(event=>['wait_requested','wait_input','wait_resolved'].includes(event.type)).map(event=>({sourceSeq:event.seq,type:event.type,...event.data}))}
     else if(criterion)value={id:criterion.id,kind:'criterion',source:criterion.source,data:criterion,proofRefs:criterion.status==='passed'&&facts.proofRef?[facts.proofRef]:[],traceRef:'graph:exploration'}
@@ -794,7 +906,7 @@ tail: Promise<void>;
       currentProjection=graphProjectionId(graphHash(JSON.stringify([position,value,data.evidenceIssues??[]])))
       if((offset>0&&!projectionId)||(projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','coverage changed or identity is missing; restart detail at offset zero')
     }
-    else if(id==='goal')value={goal:data.manifest.goal,constraints:data.manifest.constraints,criteria:data.manifest.criteria,source:'user_declared'}
+    else if(id==='goal')value={...(data.manifest.schemaVersion===3?{constraintSources:constraintSources(data)}:{}),goal:data.manifest.goal,constraints:data.manifest.constraints,criteria:data.manifest.criteria,source:'user_declared'}
     else if(definitionName!==undefined)value={name:definitionName,text:data.snapshot!.files[definitionName],source:'definition_snapshot',digest:data.manifest.definitionDigest}
     else {
       const resource=id.startsWith('resource-')&&data.events.some(e=>e.type==='asset'&&validRunScope(e.data.run)&&eventResourceDescriptor(e,e.data.run).id===id)
@@ -803,6 +915,7 @@ tail: Promise<void>;
       if(data.unhealthy)throw new TaskError('task_unavailable','derived details require healthy task history; original details remain readable')
       if(!this.graph)throw new TaskError('task_unavailable','graph component is unavailable')
       data.liveDocumentToken=this.controlDocument?.(access)
+      const verifyEvidence=await this.projectionEvidence(access,data)
       const input=graphInput(data,this.graphConfig),hash=graphHash(JSON.stringify(input));currentProjection=graphProjectionId(hash)
       if((offset>0&&!projectionId) || (projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','projection changed or identity is missing; restart detail at offset zero')
       const known=this.detailLengths.get(data)
@@ -817,7 +930,7 @@ tail: Promise<void>;
       if(!current())throw new TaskError('task_not_bound','projection changed during detail retrieval; restart detail at offset zero')
       this.detailLengths.set(data,{projectionId:currentProjection,ref:id,totalChars:serialized.length})
       if(offset>serialized.length)throw new TaskError('invalid_request','detail offset exceeds its total characters')
-      await this.refreshEvidence(access)
+      await verifyEvidence()
       this.openTask(access);data.liveDocumentToken=this.controlDocument?.(access)
       if(graphHash(JSON.stringify(graphInput(data,this.graphConfig)))!==hash)throw new TaskError('task_not_bound','projection changed during evidence verification; restart detail at offset zero')
     }
@@ -845,7 +958,7 @@ tail: Promise<void>;
         noLinks(this.root,dir)
         const manifest=JSON.parse(await readFile(join(dir,'manifest.json'),'utf8'))
         if(!validTaskManifest(manifest,true)||manifest.scope.ownerSessionId!==row.sessionId||manifest.scope.taskId!==row.taskId||manifest.scope.profileId!==this.profileId
-          || !validOrigins(manifest.origins)||!text(manifest.goal,2000)||!conditions(manifest.constraints)||!conditions(manifest.criteria))throw new Error('task-manifest-invalid')
+          || !validOrigins(manifest.origins,manifest.adapter==='generic'&&manifest.definitionId===undefined)||!text(manifest.goal,2000)||!conditions(manifest.constraints)||!conditions(manifest.criteria))throw new Error('task-manifest-invalid')
          const data: TaskData={manifest:(manifest as Manifest),dir,events:[],blocked:false,unhealthy:false,state:'active',readOnly:!supportedTaskFormat(manifest.schemaVersion) || row.schemaVersion!==manifest.schemaVersion,storageIssue:manifest.schemaVersion===undefined?'legacy_unversioned':!supportedTaskFormat(manifest.schemaVersion)?'unsupported_manifest_version':row.schemaVersion!==manifest.schemaVersion?'unsupported_ownership_version':undefined}
         if(manifest.definitionId){
           const snapshot=loadDefinition(dir, 'definition-snapshot', String(manifest.definitionId))

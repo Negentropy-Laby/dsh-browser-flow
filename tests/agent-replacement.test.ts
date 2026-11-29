@@ -1,14 +1,8 @@
 import {expectRecord,present} from './helpers/assertions.ts'
 import {hostPort} from './helpers/ports.ts'
 import { bindTestTask } from './helpers/bind-task.ts'
-/**
- * "Nothing was authorized" and "authorized for another Agent instance" are
- * different failures.
- *
- * The plan requires re-authorization when the Agent is disposed or recreated.
- * Telling the model that no page is authorized in that case sends it looking for
- * a grant that already exists; the right answer names the real cause.
- */
+/** A replaced Agent cannot inherit its predecessor's document references.
+ * The replacement may bind automatically on a new read; old writes still fail. */
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -58,32 +52,29 @@ function makeHost(agents: Map<string, import('../src/index.ts').LiveAgent>) {
 }
 
 /**
- * Register the panel and authorize the page for whoever is live now.
+ * Register the runtime connection and bind the page for its current Agent.
  * @param {object} host - harness.
- * @returns {Promise<void>} resolves once authorized.
+ * @returns {Promise<void>} resolves once bound.
  */
-async function authorize(host: ReturnType<typeof makeHost>) : Promise<void> {
+async function bind(host: ReturnType<typeof makeHost>) : Promise<void> {
   await bindTestTask(host.service,'session-1',[new URL(PAGE.url).origin])
   const post = async (route:string, body:unknown) => {
     const response = await present(host.routes.get('POST /api/browser-flow/' + route)).fetch(new Request('http://host.test/', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 4, ...body } : body),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 5, ...body } : body),
     }))
     return response.json()
   }
   const hello = await post('hello', {
-    kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: 'session-1',
+    kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: 'session-1',
     panel: { instanceId: 'panel-1', pages: [PAGE] },
   })
   assert.equal(hello.ok, true, JSON.stringify(hello))
-  const granted = await post('authorize', {
-    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
-    lease: PAGE.lease, partition: PAGE.partition, documentToken: PAGE.documentToken, tabId: PAGE.tabId,
-  })
-  assert.equal(granted.ok, true, JSON.stringify(granted))
+  const caller=host.service.resolveCaller({agent:host.agents.get('session-1')});assert.equal(caller.ok,true)
+  assert.equal(host.service.ensureBinding(caller.value).ok,true)
 }
 
 describe('the refusal names the real cause', () => {
-  it('says nothing is authorized when nothing was', async () => {
+  it('reports an unbound task before considering page dispatch', async () => {
     const agents = new Map([['session-1', { id: 'session-1', session: { id: 'session-1' } }]])
     const host = makeHost(agents)
     const tool = host.tools.get('browser_observe')
@@ -92,36 +83,36 @@ describe('the refusal names the real cause', () => {
     assert.equal(outcome.error.code, 'task_not_bound')
   })
 
-  it('says the grant belongs to another Agent instance when it does', async () => {
+  it('refuses the replaced Agent instance and stale writes from its replacement', async () => {
     const first = { id: 'session-1', session: { id: 'session-1' } }
     const agents = new Map([['session-1', first]])
     const host = makeHost(agents)
-    await authorize(host)
+    await bind(host)
 
-    // The Session's Agent is recreated. The plan requires re-authorization; the
-    // refusal must say so instead of denying that any grant exists.
+    // A new Agent object must invalidate the previous routing identity and refs.
     const second = { id: 'session-1', session: { id: 'session-1' } }
     agents.set('session-1', second)
-    const outcome = await present(host.tools.get('browser_observe')).execute({}, { agent: second,signal:new AbortController().signal })
+    const replaced=await present(host.tools.get('browser_observe')).execute({}, {agent:first,signal:new AbortController().signal})
+    assert.equal(replaced.ok,false);assert.equal(replaced.error.code,'agent_mismatch')
+    const outcome = await present(host.tools.get('browser_act')).execute({action:'click',documentToken:'doc-1',elementRef:'el-1'}, { agent: second,signal:new AbortController().signal })
     assert.equal(outcome.ok, false)
-    assert.equal(outcome.error.code, 'agent_replaced', `unexpected refusal: ${JSON.stringify(outcome.error)}`)
-    assert.match(outcome.error.message, /different Agent instance/)
+    assert.equal(outcome.error.code, 'stale_observation', `unexpected refusal: ${JSON.stringify(outcome.error)}`)
   })
 
-  it('serves the tools again once the page is authorized for the new instance', async () => {
+  it('automatically binds the current page for the replacement Agent instance', async () => {
     const first = { id: 'session-1', session: { id: 'session-1' } }
     const agents = new Map([['session-1', first]])
     const host = makeHost(agents)
-    await authorize(host)
+    await bind(host)
     const second = { id: 'session-1', session: { id: 'session-1' } }
     agents.set('session-1', second)
-    // The user authorizes again from the panel.
-    await authorize(host)
+    // The enabled service establishes a new routing binding for the current Agent.
+    await bind(host)
     // The tool now resolves a lease; it will wait for the panel to answer, so
     // assert on the lease rather than on the settled call.
     const resolved = host.service.resolveCaller({ agent: second,signal:new AbortController().signal })
     assert.equal(resolved.ok, true)
     const lease = host.service.leaseOf(resolved.value)
-    assert.equal(lease.ok, true, 'the new instance must hold control after re-authorization')
+    assert.equal(lease.ok, true, 'the new instance must hold control after a fresh automatic binding')
   })
 })

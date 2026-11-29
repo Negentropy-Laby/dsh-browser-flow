@@ -9,7 +9,7 @@
  * - the real Loader composing the plugin row from `cordis.patch.yml`;
  * - the real Host mounting the plugin, its six tools, and its `/api` routes;
  * - the real client bundle served at the boot graph's combo URL;
- * - the protocol refusals for an unauthorized caller.
+ * - the protocol refusals for a caller without a current Agent or binding.
  *
  * It does not cover the Electron webview, a logged-in page, or a model turn.
  * Supply DSH_BF_SMOKE_ELECTRON and DSH_BF_SMOKE_CLI for the installed carrier.
@@ -19,8 +19,9 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 function field(value:unknown,...keys:string[]):unknown {
@@ -31,14 +32,13 @@ function field(value:unknown,...keys:string[]):unknown {
 function listField(value:unknown,...keys:string[]):unknown[]|undefined {const list=field(value,...keys);return Array.isArray(list)?list:undefined}
 function requireEnv(name:string):string {const value=process.env[name];if(!value)throw new Error('Set DSH_BF_SMOKE_ELECTRON and DSH_BF_SMOKE_CLI to the installed carrier paths; no installation path is assumed.');return value}
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-/** Isolated home so the user's real profile is never touched. */
-const scratch = join(process.env.USERPROFILE ?? process.env.HOME ?? '.', '.dsh-bf-smoke')
 /** Installed Electron binary; the carrier CLI is a `.cmd` wrapper around it. */
 const electron = requireEnv('DSH_BF_SMOKE_ELECTRON')
 /** The carrier's own CLI entry inside the packaged payload. */
 const carrierCli = requireEnv('DSH_BF_SMOKE_CLI')
 if (!electron || !carrierCli) throw new Error('Set DSH_BF_SMOKE_ELECTRON and DSH_BF_SMOKE_CLI to the installed carrier paths; no installation path is assumed.')
-if (!isAbsolute(electron) || !isAbsolute(carrierCli) || !existsSync(electron) || !existsSync(carrierCli)) {
+const archivePath=carrierCli.match(/^(.+?\.asar)[\\/]/i)?.[1]
+if (!isAbsolute(electron) || !isAbsolute(carrierCli) || !existsSync(electron) || !existsSync(archivePath??carrierCli)) {
   throw new Error('DSH_BF_SMOKE_ELECTRON and DSH_BF_SMOKE_CLI must identify existing absolute carrier paths.')
 }
 /** Port used by the smoke Host. */
@@ -55,7 +55,7 @@ const port = Number(process.env.DSH_BF_SMOKE_PORT ?? 62993)
  * @returns {Promise<{ code: number | null, stdout: string, stderr: string }>} result.
  */
 function runCarrier(args:string[], env:NodeJS.ProcessEnv):Promise<{code:number|null;stdout:string;stderr:string}> {
-  return new Promise(resolve => {
+  return new Promise((resolve,reject) => {
     const child = spawn(electron, ['--expose-internals', carrierCli, ...args], {
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true,
     })
@@ -63,14 +63,16 @@ function runCarrier(args:string[], env:NodeJS.ProcessEnv):Promise<{code:number|n
     let stderr = ''
     child.stdout.on('data', chunk => { stdout += chunk })
     child.stderr.on('data', chunk => { stderr += chunk })
-    child.on('close', code => resolve({ code, stdout, stderr }))
+    child.once('error',reject)
+    child.once('close', code => resolve({ code, stdout, stderr }))
   })
 }
 
 /** Wait until the Host prints its authenticated URL. */
-async function waitForUrl(logPath:string, deadlineMs:number) {
+async function waitForUrl(logPath:string, deadlineMs:number, exited:()=>boolean) {
   const started = Date.now()
   while (Date.now() - started < deadlineMs) {
+    if(exited())throw new Error('the Host exited before publishing its URL')
     try {
       const text = await import('node:fs').then(module => module.readFileSync(logPath, 'utf8'))
       const match = text.match(/dsh web: (http:\/\/\S+)/)
@@ -98,7 +100,7 @@ async function post(base:string, cookie:string, path:string, body:unknown) {
   const response = await fetch(base + path, {
     method: 'POST',
     headers: { cookie, 'content-type': 'application/json', origin: base },
-    body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 4, ...body } : body),
+    body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 5, ...body } : body),
   })
   const data:unknown=await response.json()
   return {status:response.status,body:data}
@@ -111,10 +113,10 @@ function check(name:string, condition:boolean, detail?:string) {
   process.stdout.write(`${condition ? 'ok  ' : 'FAIL'} ${name}${condition || detail === undefined ? '' : ` — ${detail}`}\n`)
 }
 
-async function main() {
-  rmSync(scratch, { recursive: true, force: true })
-  mkdirSync(scratch, { recursive: true })
+async function main(scratch: string) {
   const env = { ...process.env, DSH_HOME: scratch }
+  const version = await runCarrier(['--version'], env)
+  if (version.code !== 0 || !version.stdout.trim()) throw new Error('The selected CLI did not report its Harness version')
 
   // 1. Install through the real carrier CLI.
   const install = await runCarrier(['plugin', '--profile', 'web', 'add', `link:${root}`], env)
@@ -134,14 +136,24 @@ async function main() {
   // 2. Boot the isolated Host.
   const logPath = join(scratch, 'smoke.log')
   const errorPath = join(scratch, 'smoke.err.log')
-  const log = await import('node:fs').then(module => module.openSync(logPath, 'w'))
-  const errorLog = await import('node:fs').then(module => module.openSync(errorPath, 'w'))
-  const host = spawn(electron, ['--expose-internals', carrierCli, '--profile', 'web', '--no-open', '--port', String(port)], {
-    env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, stdio: ['ignore', log, errorLog],
-  })
+  const launch=()=>{
+    const log=openSync(logPath,'w')
+    try{
+      const errors=openSync(errorPath,'w')
+      try{
+        return spawn(electron,['--expose-internals',carrierCli,'--profile','web','--no-open','--port',String(port)],{
+          env:{...env,ELECTRON_RUN_AS_NODE:'1'},windowsHide:true,stdio:['ignore',log,errors],
+        })
+      }finally{closeSync(errors)}
+    }finally{closeSync(log)}
+  }
+  const host=launch()
+  let launchError:Error|undefined
+  host.once('error',error=>{launchError=error})
+  const closed=new Promise<void>(resolve=>host.once('close',()=>resolve()))
   let base
   try {
-    const url = await waitForUrl(logPath, 60_000)
+    const url = await waitForUrl(logPath,60_000,()=>{if(launchError)throw launchError;return host.exitCode!==null||host.signalCode!==null})
     base = new URL(url).origin
     const cookie = await authenticate(url)
 
@@ -161,7 +173,7 @@ async function main() {
 
     // 4. The panel channel answers with the six tools and explicit capabilities.
     const hello = await post(base, cookie, '/api/browser-flow/hello', {
-      kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: 'smoke-session',
+      kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: 'smoke-session',
       panel: {
         instanceId: 'smoke-panel',
         pages: [{ lease: 'g1', partition: 'p1', url: 'https://example.test/a?token=leak', documentToken: 'd1' }],
@@ -174,12 +186,12 @@ async function main() {
       && field(hello.body,'value','capabilities','visual') === 'unsupported')
 
     // 5. Safety refusals on the real Host.
-    const authorize = await post(base, cookie, '/api/browser-flow/authorize', {
+    const files = await post(base, cookie, '/api/browser-flow/files', {
       instanceId: 'smoke-panel', connectionGeneration: 1, sessionId: 'smoke-session',
-      lease: 'g1', partition: 'p1', documentToken: 'd1',
+      fileOperation: 'prepare',
     })
-    check('authorization is refused without a live Agent', authorize.status === 409 && field(authorize.body,'error','code') === 'no_live_agent',
-      `${String(authorize.status)} ${String(field(authorize.body,'error','code'))}`)
+    check('file input is refused without a live Agent', files.status === 409 && field(files.body,'error','code') === 'no_live_agent',
+      `${String(files.status)} ${String(field(files.body,'error','code'))}`)
 
     const stale = await post(base, cookie, '/api/browser-flow/poll', {
       instanceId: 'smoke-panel', connectionGeneration: 0, sessionId: 'smoke-session', pages: [],
@@ -203,26 +215,33 @@ async function main() {
     const statusBody:unknown = await status.json()
     check('the page list reports no live Agent', field(statusBody,'value','liveAgent') === false)
   } finally {
-    host.kill()
-    await new Promise(resolve => setTimeout(resolve, 1_500))
-    if (process.argv.includes('--keep')) {
-      process.stdout.write(`smoke home kept at ${scratch}\n`)
-    } else {
-      rmSync(scratch, { recursive: true, force: true })
-    }
+    if(host.exitCode===null&&host.signalCode===null)host.kill()
+    await closed
   }
 
   const failed = results.filter(result => !result.ok)
   mkdirSync(join(root, '.evidence'), { recursive: true })
-  writeFileSync(join(root, '.evidence', 'live-host-smoke.json'), `${JSON.stringify({
+  const receipt = join(root, '.evidence', `${basename(scratch)}.json`)
+  writeFileSync(receipt, `${JSON.stringify({
     recordedAt: new Date().toISOString(),
-    host: 'installed Desktop runtime via resources/runtime/cli/bin/dsh.cmd',
+    harnessVersion: version.stdout.trim(),
     profile: 'web (isolated DSH_HOME)',
     port,
     checks: results,
-  }, undefined, 2)}\n`)
+  }, undefined, 2)}\n`, { flag: 'wx' })
+  process.stdout.write(`Receipt: ${receipt}\n`)
   process.stdout.write(`\n${String(results.length - failed.length)}/${String(results.length)} checks passed\n`)
   if (failed.length > 0) process.exitCode = 1
 }
 
-await main()
+const scratch = mkdtempSync(join(tmpdir(), 'dsh-bf-smoke-'))
+try {
+  await main(scratch)
+} catch(error){
+  console.error(error)
+  process.exitCode=1
+} finally {
+  if (process.argv.includes('--keep')) process.stdout.write(`smoke home kept at ${scratch}\n`)
+  else try{rmSync(scratch,{recursive:true,force:true,maxRetries:8,retryDelay:150})}
+  catch(error){console.error('Failed to clean the smoke home:',error);process.exitCode=1}
+}

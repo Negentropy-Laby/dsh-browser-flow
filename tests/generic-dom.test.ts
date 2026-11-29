@@ -6,15 +6,14 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {pathToFileURL} from 'node:url'
-import {resolveDependency,entryOf,host,call,pump} from './helpers/dom-host.ts'
+import {resolveTestDependency,entryOf,host,call,pump} from './helpers/dom-host.ts'
 import {hostPort} from './helpers/ports.ts'
 import {throughPage} from './helpers/through-page.ts'
 import {BrowserFlowService} from '../src/index.ts'
 import {resolveConfig} from '../src/config.ts'
 import {identityProgram} from '../src/pagecode.ts'
-const checkout=process.env.DSH_CHECKOUT??new URL('../../deepseek-harness',import.meta.url).pathname
 for(const shape of ['native','aria'] as const)test(`generic normal tools observe ${shape} layout, write facts and complete with original-backed checks`,async t=>{
- const dependency=resolveDependency(checkout,'jsdom');assert.ok(dependency,'Set DSH_CHECKOUT to the existing built Harness containing jsdom; this required test cannot be skipped')
+ const dependency=resolveTestDependency('jsdom');assert.ok(dependency,'Run npm ci to install the locked local jsdom dependency')
  const {JSDOM}=await import(pathToFileURL(entryOf(dependency)).href)
  const token=randomUUID(),origin='https://'+token+'.example',header='field-'+randomUUID(),value='value-'+randomUUID(),button='action-'+randomUUID()
  const table=shape==='native'?`<table><tr><th>${header}</th></tr><tr><td>${value}</td></tr></table>`:`<div role="grid"><div role="row"><span role="columnheader">${header}</span></div><div role="row"><span role="gridcell">${value}</span></div></div>`
@@ -29,12 +28,12 @@ for(const shape of ['native','aria'] as const)test(`generic normal tools observe
  const pages=[{lease:'guest',partition:'partition',tabId:'tab',url:identity.url,documentToken:identity.documentToken}]
  await call(fake.routes.get('POST /api/browser-flow/hello')!,{kind:'hello',connectionGeneration:1,sessionId:agent.id,panel:{instanceId:'panel-1',pages}})
  const access=await service.tasks.create(agent.id,{goal:'Observe and establish the requested result',origins:[origin]})
- const binding={instanceId:'panel-1',connectionGeneration:1,sessionId:agent.id,...pages[0]}
- assert.equal((await call(fake.routes.get('POST /api/browser-flow/authorize')!,binding)).status,200)
+ assert.equal(service.state.leaseCount(),0,'discovery and task creation do not bind a page')
  const tool=(name:string,args:Record<string,unknown>)=>throughPage(service,()=>fake.tools.get(name)!.execute(args,{agent,signal:new AbortController().signal}),()=>pump({routes:fake.routes,window,pages,sessionId:agent.id})) as Promise<any>
  let request=0
  const explore=async(command:Record<string,unknown>)=>{const result=await tool('browser_act',{action:'explore',explore:command,requestId:'request-'+(++request),expectedVersion:service.tasks.openTask(access).events.length});assert.equal(result.ok,true,JSON.stringify(result));return result.value}
- await explore({op:'add_intent',summary:'Inspect the page and check its actual result'})
+ const goals=await tool('browser_observe',{view:'task',query:{op:'list_goals'}})
+ await explore({op:'add_intent',goal_ids:[goals.value.value.items[0].id],summary:'Inspect the page and check its actual result'})
  await explore({op:'claim_intent'})
  const observed=await tool('browser_observe',{view:'table'});assert.equal(observed.ok,true,JSON.stringify(observed))
  assert.equal(observed.value.tables[0].columns[0].text,header)

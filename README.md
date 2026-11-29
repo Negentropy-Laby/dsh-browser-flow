@@ -1,15 +1,23 @@
 ---
 kind: package-bundle
-description: "Let an Agent operate an explicitly authorized page in the existing Desktop Sidebar Browser."
+description: "Let an Agent explore and operate its Session's existing Desktop Sidebar Browser pages when the plugin is enabled."
 ---
 # @negentropy/dsh-browser-flow
 
 ## Summary
 
-Let an Agent observe and operate a page that you already opened and logged into
-in DeepSeek Harness Desktop's Sidebar Browser. Create a task, explicitly authorize
-its page, and revoke control whenever needed while keeping the page open. Task
-instructions and private run data remain outside the distributed package.
+Let an Agent observe and operate pages that you already opened and logged into
+in DeepSeek Harness Desktop's Sidebar Browser. **Enabling the plugin enables
+the capability; no browser-control or per-page approval is required.** Its
+background connection starts with the plugin and continues when the Browser
+Flow panel is closed. Disabling or unloading the plugin stops that runtime.
+Task instructions and private run data remain outside the distributed package.
+
+Five views share one durable task history: `basic_law_index`,
+`procedural_law_index`, `technical_law_index`, `knowledge_graph` and
+`active_context`. Asset and exploration graphs are two views inside
+`knowledge_graph`, not separate stores or permission systems. See the
+[architecture and plugin-level control contract](docs/plugin-level-control.md).
 
 ## Table of Contents
 
@@ -23,6 +31,10 @@ instructions and private run data remain outside the distributed package.
 - [Known limitations](#known-limitations)
 
 ## Install
+
+Browser Flow supports DeepSeek Harness `>=0.2.1-rc.2 <0.2.4-0` on Desktop.
+The installer checks `engines.dsh` in this package's manifest. This includes
+prereleases from `0.2.1-rc.2` through the `0.2.3` series.
 
 Use an existing DeepSeek Harness Desktop profile. From this repository, install
 the locked dependencies and build the Client:
@@ -43,26 +55,33 @@ dsh plugin --profile <profile> add "link:<absolute-plugin-directory>"
 Start Desktop through that profile. The package's [profile patch](cordis.patch.yml)
 registers the Host and Browser Flow panel without modifying Harness source.
 A linked installation uses the checkout; rebuild after changes and reload both
-Host and Client together. Browser Flow uses protocol v4; mismatched peers are
-rejected. See the [upgrade guide](docs/upgrade-v4.md).
+Host and Client together. Package 0.2.0 uses Browser Flow protocol v5; mismatched
+peers are rejected. See the [upgrade guide](docs/upgrade-v5.md).
 
-The panel uses the Host's shared controls and theme, with revocation above the
-scrollable content. See the [panel guide](docs/upgrade-guide/v0.1.0/panel-ui/guide.md)
-for editing, waits and complete file review. Reload matching Host and Client
-after rebuilding. Waiting retains explicit authorization and file preparation;
-task lifecycle and graph availability do not establish business acceptance.
+The panel uses the Host's shared controls and theme. It displays state and accepts
+task and file input; it does not own the browser execution loop. Stop task cancels
+the current task. Closing the panel does not stop execution. Task lifecycle and
+graph availability do not establish business acceptance.
 
 ## Use a task
 
-1. Open the intended page in Sidebar Browser and log in yourself.
-2. In Browser Flow, create a task with a goal and exact allowed origins, or select
-   an available local definition and workflow. Each Session permanently owns at
-   most one task; use a new Session for a new batch.
-3. With an Agent active in the Session, click **Authorize control** for the intended
-   page. Creating a task does not authorize a page.
-4. Ask the Agent to read `browser_observe(view:"task")`, then work from fresh page
-   observations and current element references.
-5. Revoke control in the panel or call `browser_release`. The page remains open.
+1. Open the intended page in the Session's Sidebar Browser and log in yourself.
+2. In Browser Flow, enter the task goal, or select an
+   available local definition and workflow. Generic tasks need no origin list;
+   optional exact origins narrow the task scope. Each Session permanently owns
+   at most one task; use a new Session for new work.
+3. Ask the Agent to read `browser_observe(view:"task")`, then work from fresh page
+   observations. A page observation or `browser_find` automatically binds the
+   current page, or the sole eligible page when none is bound.
+4. With several eligible pages, the Agent uses `browser_tabs` and
+   `browser_observe(view:"page", pageId:"<returned-page-id>")`. Selecting a
+   target requires no user approval.
+5. Use **Stop task** to cancel, or end the task as a handoff. Disable the plugin
+   to stop the capability for the profile. `browser_release` only detaches the
+   current page; a later explicit page read can bind it again.
+
+Without explicit origins, a generic task can use its own Session's HTTP(S)
+pages. Unmarked guests and other Sessions are never adopted by guesswork.
 
 New generic tasks use **ARTEX-style goals, intents, facts and goal proofs**. One Agent alternates planner and worker phases, discovers site behavior from current observations and persists task-local knowledge. Host and Client validate authority, originals and source-backed assertions; business interpretation remains Agent-authored. All mandatory goals proved automatically completes the task and withdraws control. Old definition tasks keep their original workflows.
 See the [workflow standard](docs/workflow.md) and [local task guide](docs/local-tasks.md).
@@ -77,17 +96,17 @@ the plugin and its six tools from loading.
 
 | Tool | Purpose |
 |---|---|
-| `browser_tabs` | List this Session's eligible pages, redacted addresses and authorization state |
-| `browser_observe` | Read pages, regions, tables, selected files, task knowledge or scoped legacy views |
-| `browser_find` | Locate by visible text, explicit attribute or ARIA role; refuse ambiguity |
+| `browser_tabs` | List this Session's pages with `pageId`, redacted addresses and current binding state |
+| `browser_observe` | Read pages, regions, tables, selected files, task knowledge or scoped legacy views; select a page with `pageId` on a page observation |
+| `browser_find` | Bind a page when needed and locate by visible text, explicit attribute or ARIA role; refuse ambiguity |
 | `browser_act` | Record semantic exploration operations; click, type, select, check or upload one user-confirmed file |
 | `browser_wait` | Wait for a bounded, cancellable DOM condition |
-| `browser_release` | Withdraw control while retaining the page |
+| `browser_release` | Detach the current page binding while retaining the page and task history |
 
 `browser_act(action:"await_user", wait:{kind, reason, resumeCondition})` records a
-task dependency without a page target or page authorization. Only the user can
-provide the missing condition and resume it. Resume grants no permission and
-certifies no business result.
+task dependency without a page target. Kinds describe actual missing input such
+as login or a selected file; new `page_authorization` waits are rejected. Old
+journals remain readable. Resume supplies input and certifies no business result.
 
 Text lookup retains the deepest visible matches. One nested label counts once;
 separate controls with the same text remain ambiguous. No tool runs arbitrary
@@ -96,28 +115,35 @@ page JavaScript. A dispatched action does not prove its business effect.
 ## Protocol and safety properties
 
 Host and Client use the authenticated existing `/api` connection and seven
-`/api/browser-flow/` routes: `hello`, `poll`, `result`, `invalidate`, `authorize`,
-`revoke` and `status`. The Desktop bridge remains at its independent version 1.
+`/api/browser-flow/` routes: `hello`, `poll`, `result`, `invalidate`, `task`,
+`files` and `status`. The former `/authorize` and `/revoke` routes are removed.
+Task lifecycle and explicit file input have their own endpoints. The Desktop
+bridge remains at its independent version 1.
 
-- Page access requires the current task and explicit permission bound to the
-  exact Agent, Session, guest, connection generation, lease, epoch and document.
-- Each Agent and Session has one current control page. A validated replacement
-  withdraws the old grant; a failed replacement preserves it.
+- A page binding is automatic routing state for the exact Agent, Session,
+  task/run, guest, connection generation, lease, epoch and document. Rebinding
+  an unchanged identity does not reset command sequences.
+- Page reads and explicit file input establish bindings. Polling only mirrors
+  an existing binding and cannot restore one after release. Actions and waits
+  require a current binding and fresh document references.
 - Receipts must identify the delivered command's panel, Session, generation,
   task/run, lease, epoch, ID and sequence. Old or foreign replies cannot settle it.
-- UI revocation stops local dispatch before the HTTP reply. Release and revoke
-  do not depend on task-log availability and keep the page running.
+- Stopping a task blocks local dispatch before the HTTP request completes. The
+  Host detaches control before durable lifecycle changes. Plugin disposal stops
+  polling and execution independently of task-log availability.
 - Commands use relative remaining budgets. Host waiting time and Client-local
   waiting are deducted; cross-process clock equality is not assumed.
-- Same-origin navigation invalidates old document references. Cross-origin
-  navigation, guest replacement and reconnect retire control.
+- Navigation, guest replacement, reconnect and Agent replacement invalidate
+  old commands and references. A fresh page read can recover the binding without
+  another approval.
 - Delivered commands are never replayed. An unknown write result blocks further
-  writes to that task through restarts and revisions; read safely, revoke and
-  hand off.
+  writes to that task through restarts and revisions; read safely and hand off.
+  A fresh binding never clears this block.
 
 Trusted adapters add explicit restrictions and evidence-based predicates.
-Generic tasks do not inherit a site's endpoints, file permissions or success
-validator. File tools accept an opaque, user-confirmed grant rather than a disk
+Generic tasks do not inherit a site's endpoints or success validator. File
+selection and confirmation remain explicit task input, separate from capability
+activation. File tools accept an opaque, user-confirmed grant rather than a disk
 path. A permitted selection is one attempt; uncertainty never triggers a retry.
 
 ## Privacy
@@ -147,14 +173,14 @@ fail validation rather than silently falling back.
 | `findMaxMatches` | 20 | Maximum returned candidates without hiding ambiguity |
 | `waitMaxMs` | 10000 | Maximum DOM wait; bounded by the command budget |
 | `queueLimit` | 4 | Pending operations per page |
-| `pollWaitMs` | 20000 | Maximum single panel poll |
+| `pollWaitMs` | 20000 | Retained legacy setting; current Client polling uses a 700 ms interval |
 | `connectionIdleMs` | 60000 | Idle connection expiry |
 | `importWindowMs` | 25000 | Supported passive import observation window |
 | `localTasksDir` | empty | Private task root; defaults to `profileContext.home/browser-flow/tasks` |
 
 Configure local absolute directories in your private profile, never in committed
 examples. Missing task directories are initialized lazily. An unwritable store
-cannot enable task writes; permission withdrawal remains available.
+cannot enable task writes; detaching a page and stopping the plugin remain available.
 
 ## Development and verification
 
@@ -165,12 +191,13 @@ npm run verify
 ```
 
 Typechecking uses the declared local TypeScript compiler, or an explicit `DSH_TSC`
-entry. A missing compiler fails the check. Host tests also
-report skips when their optional artifacts are unavailable. Automated checks
+entry. A missing compiler fails the check. DOM tests use pinned local development
+dependencies. Harness integration tests report skips when their optional artifacts
+are unavailable. Automated checks
 and synthetic fixtures do not establish logged-in website or business acceptance.
 
 See the repository's [qualification records](https://github.com/Negentropy-Laby/dsh-browser-flow/tree/master/docs/qualification)
-for candidate-bound results. The [bounded evidence qualification](https://github.com/Negentropy-Laby/dsh-browser-flow/blob/b55dd017c2ef7217606688d2c15078e17eb29ecc/docs/qualification/bounded-evidence.md)
+for historical candidate-bound results; they do not qualify protocol v5. The [bounded evidence qualification](https://github.com/Negentropy-Laby/dsh-browser-flow/blob/b55dd017c2ef7217606688d2c15078e17eb29ecc/docs/qualification/bounded-evidence.md)
 retains the preceding repair results. Website and business acceptance remain
 separate.
 
@@ -187,11 +214,13 @@ local tasks and recorded runs remain private. See the
   tables and virtualized data are unsupported.
 - Actions need the live visible Desktop guest. Web hosts cannot execute these
   programs through their cross-origin Sidebar iframe.
-- The user handles login, page permission, file confirmation and business consent.
+- The user supplies login, selected files and task-specific human decisions.
 - The Agent selects page writes within the user-authorized task. The plugin
   supplies no built-in site workflow, arbitrary script execution or write replay.
 - Task completion and a user ending a task are separate facts. Unsupported or
   missing business evidence remains unverified.
+- There is no graph UI or cross-task private-asset sharing. Asset and exploration
+  graphs remain bounded, queryable views of the same task history.
 
 Task fact authority and graph extraction are described in [Graph kernel](docs/graph-kernel.md).
 
@@ -200,4 +229,7 @@ helper; installed profiles need no Go toolchain. Graph details support complete,
 projection-bound continuation; see [graph limits and failure handling](docs/graph-kernel.md).
 Source builds use Go 1.26.5 and
 `npm run build`, which emits the Host, Client and native artifacts. See the
-[upgrade guide](docs/upgrade-guide/v0.1.0/go-graph/guide.md) before reloading.
+[upgrade guide](docs/upgrade-v5.md) before reloading. Protocol v5 retains kernel
+v5, RPC v2 and existing journal generations without migrating or replaying history.
+
+New exploration tasks use generation 3. Use `list_goals` to link each direction to a current goal. Task views prioritize unresolved goals and recheck comparable evidence. See the [exploration contract](docs/exploration-contract.md).

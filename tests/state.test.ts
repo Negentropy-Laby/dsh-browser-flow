@@ -2,7 +2,7 @@ import {expectOk,expectFailure,present} from './helpers/assertions.ts'
 /**
  * Control-state tests.
  *
- * These cover the P0 properties the plugin claims: an unauthorized caller
+ * These cover the P0 properties the plugin claims: a caller without a current binding
  * cannot read or write, a different Agent instance cannot inherit control, a
  * stale epoch or generation cannot dispatch, duplicate and out-of-order results
  * are refused, an expired command is never dispatched, a cancellation before
@@ -51,7 +51,7 @@ function page(overrides = {}) {
 function hello(overrides = {}) {
   return {
     kind: 'hello',
-    protocolVersion: 4,
+    protocolVersion: 5,
     connectionGeneration: 1,
     sessionId: 'session-1',
     panel: { instanceId: 'panel-1', pages: [page()] },
@@ -60,7 +60,7 @@ function hello(overrides = {}) {
 }
 
 /**
- * Build a state with one registered panel and one authorized lease.
+ * Build a state with one registered panel and one bound lease.
  * @param {object} [options] - options.
  * @returns {object} fixture.
  */
@@ -69,7 +69,7 @@ function fixture(options = {}) {
   const state = createControlState({ now: time.now })
   const agent = { id: 'session-1', marker: 'agent' }
   state.registerConnection(hello())
-  const authorized = state.authorize({
+  const bound = state.bindPage({
     sessionId: 'session-1',
     agentInstanceToken: 'token-1',
     agent,
@@ -80,16 +80,16 @@ function fixture(options = {}) {
     documentToken: 'doc-1',
     tabId: 'tab-1',
   })
-  assert.equal(authorized.ok, true, 'fixture authorization must succeed')
+  assert.equal(bound.ok, true, 'fixture binding must succeed')
   const lease = state.leaseFor(agent, 'token-1', 'session-1')
   assert.notEqual(lease, undefined)
-  return { state, time, agent, lease, authorized: authorized.value, ...options }
+  return { state, time, agent, lease, bound: bound.value, ...options }
 }
 
-describe('authorization', () => {
-  it('refuses authorization before any panel connection exists', () => {
+describe('page binding', () => {
+  it('refuses binding before any panel connection exists', () => {
     const state = createControlState()
-    const verdict = state.authorize({
+    const verdict = state.bindPage({
       sessionId: 'session-1', agentInstanceToken: 't', agent: {},
       connectionInstanceId: 'panel-1', connectionGeneration: 1,
       lease: 'guest-1', partition: 'part-1', documentToken: 'doc-1',
@@ -101,7 +101,7 @@ describe('authorization', () => {
   it('refuses a page the panel does not report', () => {
     const state = createControlState()
     state.registerConnection(hello())
-    const verdict = state.authorize({
+    const verdict = state.bindPage({
       sessionId: 'session-1', agentInstanceToken: 't', agent: {},
       connectionInstanceId: 'panel-1', connectionGeneration: 1,
       lease: 'guest-elsewhere', partition: 'part-1', documentToken: 'doc-1',
@@ -113,7 +113,7 @@ describe('authorization', () => {
   it('refuses a partition that does not match the reported page', () => {
     const state = createControlState()
     state.registerConnection(hello())
-    const verdict = state.authorize({
+    const verdict = state.bindPage({
       sessionId: 'session-1', agentInstanceToken: 't', agent: {},
       connectionInstanceId: 'panel-1', connectionGeneration: 1,
       lease: 'guest-1', partition: 'other-partition', documentToken: 'doc-1',
@@ -122,18 +122,19 @@ describe('authorization', () => {
     assert.equal(verdict.error.code, 'page_replaced')
   })
 
-  it('refuses a second Agent instance on the same page and allows the same one to re-authorize', () => {
+  it('refuses a second Agent instance on the same page and allows the same one to bind again', () => {
     const { state, agent } = fixture()
     const otherAgent = { id: 'session-1', marker: 'other' }
-    const conflicting = state.authorize({
+    const conflicting = state.bindPage({
       sessionId: 'session-1', agentInstanceToken: 'token-2', agent: otherAgent,
       connectionInstanceId: 'panel-1', connectionGeneration: 1,
       lease: 'guest-1', partition: 'part-1', documentToken: 'doc-1',
     })
     assert.equal(conflicting.ok, false)
-    assert.equal(conflicting.error.code, 'not_authorized')
+    assert.equal(conflicting.error.code, 'page_unavailable')
 
-    const again = state.authorize({
+    state.registerConnection(hello({panel:{instanceId:'panel-1',pages:[page({documentToken:'doc-2'})]}}))
+    const again = state.bindPage({
       sessionId: 'session-1', agentInstanceToken: 'token-1', agent,
       connectionInstanceId: 'panel-1', connectionGeneration: 1,
       lease: 'guest-1', partition: 'part-1', documentToken: 'doc-2',
@@ -168,14 +169,14 @@ describe('page listing', () => {
     const listed = state.listPages('panel-2', 1)
     assert.equal(listed.ok, true)
     assert.deepEqual(listed.value.pages.map(entry => entry.tabId), ['guest-2'])
-    assert.equal(listed.value.pages[0].authorized, false)
+    assert.equal(listed.value.pages[0].bound, false)
   })
 
-  it('marks the authorized page and refuses a superseded generation', () => {
+  it('marks the bound page and refuses a superseded generation', () => {
     const { state } = fixture()
     const listed = state.listPages('panel-1', 1)
     assert.equal(listed.ok, true)
-    assert.equal(listed.value.pages[0].authorized, true)
+    assert.equal(listed.value.pages[0].bound, true)
     const stale = state.listPages('panel-1', 2)
     assert.equal(stale.ok, false)
     assert.equal(stale.error.code, 'connection_stale')
@@ -188,7 +189,7 @@ describe('command dispatch', () => {
     state.revoke({ controlLeaseId: present(lease).id }, 'test')
     const outcome = await state.run(present(lease), { kind: 'observe', maxChars: 10, maxNodes: 1 }, LIMITS)
     assert.equal(outcome.ok, false)
-    assert.equal(outcome.error.code, 'not_authorized')
+    assert.equal(outcome.error.code, 'stale_observation')
   })
 
   it('refuses a call cancelled before dispatch', async () => {
@@ -356,7 +357,7 @@ describe('result settlement', () => {
     assert.equal(present(state.describeLease(present(lease).id)).epoch, 1)
   })
 
-  it('refuses a foreign epoch without changing the current authorization', async () => {
+  it('refuses a foreign epoch without changing the current binding', async () => {
     const { state, lease } = fixture()
     const pending = state.run(present(lease), { kind: 'observe', maxChars: 10, maxNodes: 1 }, LIMITS)
     const command = expectOk(state.takeCommands('panel-1', 1, LIMITS)).commands[0]
@@ -419,11 +420,12 @@ describe('invalidation and revocation', () => {
     assert.equal(state.leaseFor(present(lease).agent, 'token-1', 'session-1'), undefined)
   })
 
-  it('reports not_authorized when revoking without a matching lease', () => {
+  it('keeps release idempotent when no matching lease remains', () => {
     const { state } = fixture()
     const revoked = state.revoke({ controlLeaseId: 'lease-missing' }, 'test')
-    assert.equal(revoked.ok, false)
-    assert.equal(revoked.error.code, 'not_authorized')
+    assert.equal(revoked.ok, true)
+    assert.deepEqual(revoked.value.revoked, [])
+    assert.equal(revoked.value.pageRetained, true)
   })
 
   it('settles queued work as revoked and dispatched work as unknown', async () => {

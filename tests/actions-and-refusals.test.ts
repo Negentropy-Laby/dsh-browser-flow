@@ -1,4 +1,4 @@
-import { resolveDependency, entryOf, host, call, pump } from './helpers/dom-host.ts'
+import { resolveTestDependency, entryOf, host, call, pump } from './helpers/dom-host.ts'
 import {deferred} from './helpers/deferred.ts'
 import {fixtureProgram} from './helpers/fixture-program.ts'
 import {expectRecord,present,expectString,expectSized,expectList} from './helpers/assertions.ts'
@@ -28,9 +28,8 @@ import { resolveConfig } from '../src/config.ts'
 import { findProgram, identityProgram } from '../src/pagecode.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const checkout = process.env.DSH_CHECKOUT ?? join(root, '..', 'deepseek-harness')
 
-const jsdomEntry = resolveDependency(checkout, 'jsdom')
+const jsdomEntry = resolveTestDependency('jsdom')
 
 const formHtml = `<!doctype html><html><body>
 <h1>Settings</h1>
@@ -47,8 +46,8 @@ const formHtml = `<!doctype html><html><body>
 </body></html>`
 
 describe('actions and refusals through the tool layer', { skip: jsdomEntry === undefined ? 'jsdom is unavailable' : false }, () => {
-  /** Build one authorized page over the form fixture. */
-  async function authorizedForm(config = {}) {
+  /** Build one discovered page over the form fixture; the first read binds it. */
+  async function connectedForm(config = {}) {
     const { JSDOM } = await import(pathToFileURL(entryOf(present(jsdomEntry))).href)
     const dom = new JSDOM(formHtml.replace('<!-- browser-flow fixture script -->',`<script>${fixtureProgram('installActionForm')}</script>`), { url: 'https://sample.test/settings', runScripts: 'dangerously' })
     const window = dom.window
@@ -79,16 +78,10 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
       url: identity.value.url, documentToken: identity.value.documentToken, tabId: 'tab-1',
     }]
     await call(present(fake.routes.get('POST /api/browser-flow/hello')), {
-      kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: agent.id,
+      kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: agent.id,
       panel: { instanceId: 'panel-1', pages },
     })
     await bindTestTask(service,agent.id,[new URL(pages[0].url).origin])
-      const authorized = await call(present(fake.routes.get('POST /api/browser-flow/authorize')), {
-      instanceId: 'panel-1', connectionGeneration: 1, sessionId: agent.id,
-      lease: 'guest-1', partition: 'part-1',
-      documentToken: identity.value.documentToken, tabId: 'tab-1',
-    })
-    assert.equal(authorized.status, 200, `authorize failed: ${JSON.stringify(authorized.body)}`)
 
     /** Invoke one tool and drain the channel until it answers. */
     const invoke = async (toolName:string, args:Record<string,unknown>) => {
@@ -106,7 +99,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   }
 
   it('selects an explicit option and reports the page-side change', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       const found = await form.invoke('browser_find', { by: 'attr', name: 'id', value: 'mode' })
       assert.equal(expectRecord(found).ok, true, `find failed: ${JSON.stringify(expectRecord(found).error)}`)
@@ -124,7 +117,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   })
 
   it('sets an explicit checked state', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       const found = await form.invoke('browser_find', { by: 'attr', name: 'id', value: 'notify' })
       assert.equal(expectRecord(found).ok, true)
@@ -141,7 +134,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   })
 
   it('refuses an ambiguous match instead of choosing the first element', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       const found = await form.invoke('browser_find', { by: 'attr', name: 'class', value: 'dup' })
       assert.equal(expectRecord(found).ok, false, 'two matches must not resolve to one element')
@@ -158,7 +151,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
     { name: 'ignores a hidden duplicate label', html: '<main><button hidden><span>批量导入</span></button><button><span>批量导入</span></button></main>', tag: 'span' },
   ] as const) {
     it(scenario.name, async () => {
-      const form = await authorizedForm()
+      const form = await connectedForm()
       try {
         form.window.document.body.insertAdjacentHTML('beforeend', scenario.html)
         let clicks = 0
@@ -178,7 +171,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   }
 
   it('keeps independent text matches ambiguous', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       form.window.document.body.insertAdjacentHTML('beforeend',
         '<main><button><span>批量导入</span></button><button><span>批量导入</span></button></main>')
@@ -192,7 +185,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   })
 
   it('limits the unique deepest matches without returning ancestors', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       form.window.document.body.insertAdjacentHTML('beforeend',
         '<main>' + '<button><span>批量导入</span></button>'.repeat(3) + '</main>')
@@ -211,7 +204,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
     { by: 'attr', name: 'class', value: 'dup' },
   ] as const) {
     it(`does not turn two ${query.by} matches into a single target at limit one`, async () => {
-      const form = await authorizedForm({ findMaxMatches: 1 })
+      const form = await connectedForm({ findMaxMatches: 1 })
       try {
         form.window.document.body.insertAdjacentHTML('beforeend',
           '<main><button><span>批量导入</span></button><button><span>批量导入</span></button></main>')
@@ -225,7 +218,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   }
 
   it('still locates a genuinely unique target at limit one', async () => {
-    const form = await authorizedForm({ findMaxMatches: 1 })
+    const form = await connectedForm({ findMaxMatches: 1 })
     try {
       const found = await form.invoke('browser_find', { by: 'attr', name: 'id', value: 'mode' })
       assert.equal(expectRecord(found).ok, true)
@@ -234,7 +227,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   })
 
   it('refuses a stale observation after the document changes', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       const found = await form.invoke('browser_find', { by: 'attr', name: 'id', value: 'mode' })
       assert.equal(expectRecord(found).ok, true)
@@ -254,7 +247,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   })
 
   it('refuses an action on an element reference from another document', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       const found = await form.invoke('browser_find', { by: 'attr', name: 'id', value: 'mode' })
       assert.equal(expectRecord(found).ok, true)
@@ -269,7 +262,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   })
 
   it('waits for a condition that becomes true and then reports it', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       // Change the condition only after the actual page observer is installed.
       const found = await form.invoke('browser_find', { by: 'attr', name: 'id', value: 'status' })
@@ -292,7 +285,7 @@ describe('actions and refusals through the tool layer', { skip: jsdomEntry === u
   })
 
   it('reports a wait that cannot be satisfied instead of hanging', async () => {
-    const form = await authorizedForm()
+    const form = await connectedForm()
     try {
       form.setReady()
       const found = await form.invoke('browser_find', { by: 'attr', name: 'id', value: 'status' })

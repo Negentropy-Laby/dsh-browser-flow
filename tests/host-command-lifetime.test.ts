@@ -14,7 +14,7 @@ async function fixture() {
   service.state.registerConnection({ connectionGeneration: 1, sessionId: agent.id,
     panel: { instanceId: 'panel-lifetime', pages: [page] } })
   const access=await bindTestTask(service,agent.id)
-  service.state.authorize({task:access.run, connectionInstanceId: 'panel-lifetime', connectionGeneration: 1,
+  service.state.bindPage({task:access.run, connectionInstanceId: 'panel-lifetime', connectionGeneration: 1,
     sessionId: agent.id, agent, agentInstanceToken: service.tokenOf(agent), ...page })
   const caller = expectOk(service.resolveCaller({ agent }))
   return { service, caller }

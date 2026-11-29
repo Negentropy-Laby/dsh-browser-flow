@@ -1,5 +1,6 @@
 import {expectRecord,present,expectString} from './helpers/assertions.ts'
-import type {HostRuntime} from './helpers/host-runtime.ts'
+import { mountToolRegistry, registeredTools, type HostRuntime } from './helpers/host-runtime.ts'
+import { supportedHarnessVersion } from './helpers/harness-target.ts'
 import { tmpdir } from 'node:os'
 /**
  * Host loadability against explicitly selected build artifacts.
@@ -63,6 +64,7 @@ async function mountTools(root: HostRuntime, ToolsService: unknown) : Promise<vo
     section: () => () => {},
   })
   await root.plugin(ToolsService)
+  await mountToolRegistry(root, checkout)
   assert.notEqual(root.tools, undefined, 'the tools service must be available')
 }
 
@@ -78,6 +80,7 @@ async function mountTools(root: HostRuntime, ToolsService: unknown) : Promise<vo
  * @returns {Promise<{ root: object, routes: Map<string, import('../src/index.ts').LiveAgent> }>} mounted host.
  */
 async function mountHost({Context,ToolsService,SkillsService,agent,connection=false,localTasksDir}:{Context:new()=>HostRuntime;ToolsService:unknown;SkillsService?:unknown;agent?:import('../src/index.ts').LiveAgent;connection?:boolean;localTasksDir?:string}) {
+  await supportedHarnessVersion(checkout)
   const root = new Context()
   const taskHome=mkdtempSync(join(tmpdir(),'bf-real-host-'))
   root.provide('profileContext',{name:'test',home:taskHome})
@@ -110,17 +113,15 @@ describe('Host loadability', { skip: ready ? false : `missing Host build artifac
     assert.equal(typeof ToolsService, 'function', 'the tools artifact must export its service class')
 
     const agent = { id: 'session-loadability', session: { id: 'session-loadability' } }
-    const { root } = await mountHost({ Context, ToolsService, agent })
-    const registered = root.tools.schemas().map((schema) => schema.name).filter((toolName:string) => toolName.startsWith('browser_'))
+    const { root, plugin } = await mountHost({ Context, ToolsService, agent })
+    const registered = registeredTools(root.tools).map((schema) => schema.name).filter((toolName:string) => toolName.startsWith('browser_'))
     assert.deepEqual(registered.sort(), [
       'browser_act', 'browser_find', 'browser_observe', 'browser_release', 'browser_tabs', 'browser_wait',
     ])
-    // The real registry accepts the definitions: every schema projects.
-    for (const schema of root.tools.schemas()) assert.equal(typeof schema.description, 'string')
+    for (const schema of registeredTools(root.tools)) assert.equal(typeof schema.description, 'string')
     const tools = root.tools
-    await root.fiber.dispose()
-    // Cordis withdrawals are effects: after teardown the registrations are gone.
-    assert.equal(tools.schemas().filter((schema) => schema.name.startsWith('browser_')).length, 0)
+    await plugin.dispose()
+    assert.equal(registeredTools(tools).filter((schema) => schema.name.startsWith('browser_')).length, 0)
   })
 
   it('exposes the declared name and inject list the Loader entry expects', () => {
@@ -141,7 +142,7 @@ describe('Host loadability', { skip: ready ? false : `missing Host build artifac
         ...(late ? {} : { SkillsService }),
       })
       try {
-        assert.equal(root.tools.schemas().filter(tool => tool.name.startsWith('browser_')).length, 6)
+        assert.equal(registeredTools(root.tools).filter(tool => tool.name.startsWith('browser_')).length, 6)
         if (late) {
           assert.equal(root.skills, undefined)
           await root.plugin(SkillsService)
@@ -155,7 +156,7 @@ describe('Host loadability', { skip: ready ? false : `missing Host build artifac
         await plugin.dispose()
         assert.equal(await present(skills).get('synthetic-read'), undefined)
         assert.equal(await present(skills).get('bjrsj-import'), undefined)
-        assert.equal(root.tools.schemas().filter(tool => tool.name.startsWith('browser_')).length, 0)
+        assert.equal(registeredTools(root.tools).filter(tool => tool.name.startsWith('browser_')).length, 0)
       } finally { await root.fiber.dispose(); rmSync(fixture.root,{recursive:true,force:true}) }
     })
   }
@@ -175,7 +176,7 @@ describe('Host loadability', { skip: ready ? false : `missing Host build artifac
       const response = await present(route).fetch(new Request(`http://127.0.0.1:62231${path}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 4, ...body } : body),
+        body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 5, ...body } : body),
       }))
       return { status: response.status, body: await response.json() }
     }
@@ -185,19 +186,14 @@ describe('Host loadability', { skip: ready ? false : `missing Host build artifac
       url: 'https://example.test/sheet?token=leak', documentToken: 'doc-rt', tabId: 'tab-rt',
     }]
     const hello = await post('/api/browser-flow/hello', {
-      kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: agent.id,
+      kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: agent.id,
       panel: { instanceId: 'panel-rt', pages },
     })
     assert.equal(hello.status, 200)
-    assert.equal(hello.body.value.protocolVersion, 4)
+    assert.equal(hello.body.value.protocolVersion, 5)
     assert.equal(hello.body.value.capabilities.screenshot, 'unsupported')
 
-    await post('/api/browser-flow/authorize',{instanceId:'panel-rt',connectionGeneration:1,sessionId:agent.id,taskOperation:'create',spec:{goal:'Synthetic real registry task',origins:['https://example.test']}})
-    const authorized = await post('/api/browser-flow/authorize', {
-      instanceId: 'panel-rt', connectionGeneration: 1, sessionId: agent.id,
-      lease: 'guest-rt', partition: 'part-rt', documentToken: 'doc-rt', tabId: 'tab-rt',
-    })
-    assert.equal(authorized.status, 200)
+    await post('/api/browser-flow/task',{instanceId:'panel-rt',connectionGeneration:1,sessionId:agent.id,taskOperation:'create',spec:{goal:'Synthetic real registry task',origins:['https://example.test']}})
 
     // Run a real tool call through the real registry: `execute` is the exact
     // function the agent loop invokes, so this exercises the real argument path.
@@ -226,7 +222,7 @@ describe('Host loadability', { skip: ready ? false : `missing Host build artifac
     await root.fiber.dispose()
   })
 
-  it('refuses a page tool on the real registry when no page is authorized', async () => {
+  it('refuses a page tool on the real registry when no task is bound', async () => {
     const { Context } = await importArtifact(artifacts.cordis)
     const toolsModule = await importArtifact(artifacts.tools)
     const ToolsService = toolsModule.default ?? toolsModule.ToolRuntime

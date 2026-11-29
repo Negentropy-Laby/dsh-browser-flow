@@ -1,6 +1,6 @@
 # Graph kernel
 
-Current runtime: Browser Flow v4, RPC v2, kernel v5; generation 1 is preserved and new exploration uses generation 2.
+Current runtime: Browser Flow v5, RPC v2, kernel v6; generation 1 is preserved and new exploration uses generation 3.
 
 Host task journals, ownership, evidence validation, waits and unknown-write
 blocking remain authoritative. A derived graph cannot grant control, validate a
@@ -58,10 +58,10 @@ are not consumed by an unrelated graph read. Existing task detail references
 also serve graph and digest details. There is no seventh tool or new route.
 
 The Host verifies every returned reference against the sanitized input and
-replaces criteria, waits, permissions, log health and business verdicts with
+replaces criteria, waits, bindings, log health and business verdicts with
 current Host facts. `active_context.graph` records availability and the exact
 projection ID. Unavailable projections do not block independent page operations,
-user waits, safe original reads or permission withdrawal. Unknown writes remain
+user waits, safe original reads or detaching a page. Unknown writes remain
 blocked regardless of graph availability. Large views include detail references
 and an explicit truncation flag; mandatory safety state remains visible.
 
@@ -111,8 +111,8 @@ same identity. Kernel v4 hashes the tuple `["task-graph", "4", inputHash]`; a ch
 Offsets are nonnegative safe integers and cannot exceed the actual text length.
 
 Page asset summaries include their safe `documentToken`. Only the Host adds
-`validity`, after checking the current authorized document. Other asset kinds
-carry neither field. Revocation and navigation invalidate that live comparison.
+`validity`, after checking the current bound document. Other asset kinds
+carry neither field. Detaching and navigation invalidate that live comparison.
 
 Read-only and unhealthy histories refuse derived detail reads before graph input
 construction. Host-owned goals, criteria, resource snapshots and permitted
@@ -238,14 +238,14 @@ this does not cache evidence judgments or projection freshness. Host identity
 bytes remain stable. Metadata-free direct IPC uses its separate Go JSON fallback
 encoding, including short `\b` and `\f` escapes.
 
-Upgrade the Host, generated runtime and native helper as one paired package:
-kernel version 5 and Browser Flow protocol 4 are required by the manifest,
-handshake and validation. Framed RPC 2 and `structural-v1` cold rules remain
+Upgrade the Host, generated runtime and native helper as one paired package.
+Host and Client require Browser Flow protocol 5; the native manifest and worker
+handshake require kernel version 6 and RPC 2. Framed RPC 2 and `structural-v1` cold rules remain
 unchanged. Older workers and continuation identities are refused. Generation 1
 keeps its original journal bytes and operation-based semantics; new exploration
-tasks use generation 2, semantic goals/intents/facts/hints and planning rounds.
+tasks use generation 3, semantic goals/intents/facts/hints and planning rounds.
 Unversioned/damaged histories keep their read-only behavior and do not start
 derived workers; healthy generation-1 records retain their capabilities.
-See [the v4 upgrade guide](upgrade-v4.md) for the paired rollout and compatibility
+See [the v5 upgrade guide](upgrade-v5.md) for the paired rollout and compatibility
 rules. The earlier task-local dual-graph delivery used kernel 4 and protocol 3;
 those versions describe that historical candidate, not the current runtime.

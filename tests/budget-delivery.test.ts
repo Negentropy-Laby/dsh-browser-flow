@@ -12,7 +12,7 @@ function fixture() {
   const page = { lease: 'guest-budget', partition: 'part-budget', documentToken: 'doc-budget', url: 'https://example.test/' }
   const limits = resolveConfig({ commandBudgetMs: 1000, waitMaxMs: 100 })
   state.registerConnection({ connectionGeneration: 1, sessionId: agent.id, panel: { instanceId: 'panel-budget', pages: [page] } })
-  state.authorize({ connectionInstanceId: 'panel-budget', connectionGeneration: 1, sessionId: agent.id,
+  state.bindPage({ connectionInstanceId: 'panel-budget', connectionGeneration: 1, sessionId: agent.id,
     agentInstanceToken: 'token-budget', agent, ...page })
   const lease = state.leaseFor(agent, 'token-budget', agent.id)
   return { state, lease, limits, setTime: (value:number) => { time = value } }

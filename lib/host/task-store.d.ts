@@ -37,6 +37,7 @@ export type TaskData = {
     storageIssue?: string;
     checkedProofs?: Map<string, import("./task-criteria.ts").CheckedProof>;
     evidenceIssues?: string[];
+    unverifiedGoals?: string[];
     liveDocumentToken?: string;
     waiting?: import("./task-wait.ts").UserWait;
     waitInput?: {
@@ -133,6 +134,8 @@ export declare class TaskStore {
     end(access: TaskAccess, state: string): Promise<TaskAccess>;
     /** @param {TaskAccess} access - user-owned task. @param {unknown} raw - explicit revised goal/scope or new run. @returns {Promise<TaskAccess>} new revision; unknown write remains blocked. */
     revise(access: TaskAccess, raw: unknown): Promise<TaskAccess>;
+    /** Recheck the originals after graph work if their files or the journal changed in flight. */
+    private projectionEvidence;
     /** @param {TaskAccess} access - capability. @param {number} budget - projection character limit. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<Record<string,unknown>>} current Host facts and optional derived graph. */
     view(access: TaskAccess, budget: number, signal?: AbortSignal | undefined): Promise<ReturnType<typeof taskView>>;
     /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} value - private original facts. @returns {Promise<string>} task-local evidence reference. */
@@ -145,7 +148,8 @@ export declare class TaskStore {
     /** @param {TaskData} data - owner. @param {import('./task-criteria.ts').Artifact} ref - relative reference. @param {boolean} [verify] - enforce recorded digest. @returns {Promise<Buffer>} complete bytes from an unchanged regular file, allocating and reading at most its initial size plus one byte (16,000,001 maximum). */
     readArtifact(data: TaskData, ref: import('./task-criteria.ts').Artifact, verify?: boolean): Promise<Buffer>;
     /** @param {TaskAccess} access - owner. @returns {Promise<void>} request-local verification and final content recheck of each unique original, fenced to the exact run and journal position. */
-    refreshEvidence(access: TaskAccess): Promise<void>;
+    refreshEvidence(access: TaskAccess, verified?: (current: () => Promise<boolean>) => void): Promise<void>;
+    private updateGoalEvidence;
     /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} result - trusted validator result. @param {string} proofRef - private original reference. @returns {Promise<string>} independently checked current verdict. */
     verdict(access: TaskAccess, result: Record<string, unknown>, proofRef: string): Promise<string>;
     /** @param {TaskAccess} access - capability. @param {string} kind - code-owned asset kind. @param {Record<string,unknown>} data - safe facts; raw personnel remain in private evidence. @param {'host'|'code_verified'} [source] - factual authority. @returns {Promise<string>} unique task-local reference, never deduplicated by name or content. */
@@ -157,6 +161,10 @@ export declare class TaskStore {
     private originalSource;
     private parseSource;
     private sourceDocument;
+    /** Match sources only using the Host identity inside this run. */
+    private comparableSources;
+    /** Re-evaluate the original expression with the latest comparable observations. */
+    private currentAssertion;
     private assertionKey;
     checkPassed(data: TaskData, id: string, evidenceRefs: string[]): boolean;
     /** The only semantic mutation entry. It never dispatches a page command. */

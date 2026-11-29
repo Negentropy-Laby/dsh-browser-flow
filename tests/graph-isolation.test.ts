@@ -26,7 +26,7 @@ it('excludes private original data and paths from graph input, replies and cross
  assert.throws(()=>validateDetail(detail,'graph',safe,present(hash)),/invalid_projection/)
 })
 it('keeps Host criteria, waits and permission withdrawal usable when graph is unavailable',async t=>{
- const env=await taskHost(t);await env.task('a');await env.authorize('a')
+ const env=await taskHost(t);await env.task('a');await env.bind('a')
  const store=env.service.tasks,a=store.current('session-a')
  await env.service.graph.close()
  const view=await env.tool('a','browser_observe',{view:'task'})

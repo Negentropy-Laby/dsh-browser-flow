@@ -50,7 +50,7 @@ describe('client bundle in a real DOM', { skip: ready ? false : `missing built c
     })
     const window = dom.window
 
-    // The panel polls on a timer; keep the realm's clock inert so the test
+    // The plugin polls on a timer; keep the realm's clock inert so the test
     // decides when work happens, and so nothing outlives the assertions.
     window.setInterval = () => 0
     window.clearInterval = () => {}
@@ -76,6 +76,8 @@ describe('client bundle in a real DOM', { skip: ready ? false : `missing built c
     globalThis.window = window
     globalThis.document = window.document
     Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true })
+    const effects:(void|(()=>void|Promise<void>))[] = []
+    let reactRoot:{render(value:unknown):void;unmount():void}|undefined
 
     try {
       const react = await import(pathToFileURL(entryOf(present(reactEntry))).href)
@@ -116,7 +118,6 @@ describe('client bundle in a real DOM', { skip: ready ? false : `missing built c
       const slotsModule = await import(pathToFileURL(slotsLib).href)
       assert.equal(typeof slotsModule, 'object')
 
-      const effects:(void|(()=>void|Promise<void>))[] = []
       const tabTypes:import('../src/client.ts').TabDefinition[] = []
       const localeTables = new Map()
       const contributions = new Map<string,{options:import('../src/client.ts').SlotSpec;component:(props:{sessionId:string})=>unknown}[]>()
@@ -179,8 +180,8 @@ describe('client bundle in a real DOM', { skip: ready ? false : `missing built c
 
       // The panel renders into the real document through real React.
       const container = window.document.getElementById('root')
-      const reactRoot = reactDomClient.createRoot(container)
-      reactRoot.render(React.createElement(body[0].component, { sessionId: 'session-1' }))
+      reactRoot = reactDomClient.createRoot(container)
+      present(reactRoot).render(React.createElement(body[0].component, { sessionId: 'session-1' }))
       await new Promise(resolve => setTimeout(resolve, 50))
 
       const section = container.querySelector('[data-browser-flow-panel]')
@@ -189,17 +190,21 @@ describe('client bundle in a real DOM', { skip: ready ? false : `missing built c
         'the panel must state the host limitation')
       assert.equal(section.querySelectorAll('[data-browser-flow-action="authorize"]').length, 0,
         'no authorize control may be offered where page programs cannot run')
-      assert.notEqual(section.querySelector('[data-browser-flow-action="revoke"]'), null,
-        'revoke must stay reachable so a stale authorization can be cleared')
-      reactRoot.unmount()
+      assert.notEqual(section.querySelector('[data-browser-flow-action="stop-task"]'), null,
+        'task stop must stay visible independently of page-control capability')
+      present(reactRoot).unmount();reactRoot=undefined
 
       // Only platform modules were ever required, and every registration was an effect.
       for (const specifier of requested) {
         assert.ok(Object.hasOwn(platform, specifier), `unexpected require: ${specifier}`)
       }
-      assert.equal(effects.length, 3)
+      assert.equal(effects.length, 4)
       for (const disposer of effects) assert.equal(typeof disposer, 'function')
     } finally {
+      reactRoot?.unmount()
+      for(const dispose of effects.reverse())if(dispose)await dispose()
+      // Keep the selected Harness React's DOM available through queued cleanup.
+      await new Promise<void>(resolve => setImmediate(resolve))
       globalThis.window = saved.window
       globalThis.document = saved.document
       Object.defineProperty(globalThis, 'navigator', { value: saved.navigator, configurable: true })

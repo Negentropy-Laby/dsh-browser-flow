@@ -33,6 +33,9 @@ export type HostContext = {
             register: (route: FetchRoute) => () => void;
         };
     } | undefined;
+    on?: (event: "agent/disposed", listener: (event: {
+        agent: LiveAgent;
+    }) => void) => () => void;
     inject?: ((dependencies: string[], callback: (scope: HostContext) => void) => void) | undefined;
     effect?: ((callback: () => (() => void | Promise<void>), label?: string) => void) | undefined;
     logger?: {
@@ -70,6 +73,8 @@ export declare class BrowserFlowService {
     importFiles: ImportFiles;
     genericFiles: GenericFiles;
     private fileGrants;
+    private definitionMenu?;
+    private taskTransitions;
     instanceTokens: WeakMap<object, string>;
     now: typeof monotonicNow;
     state: ControlStore;
@@ -96,7 +101,7 @@ export declare class BrowserFlowService {
     }> | Promise<T>;
     /** @param  lease - live lease. @returns {string} immutable comparison for every asynchronous resumption. */
     leaseStamp(lease: ControlLease): string;
-    /** @param {ResolvedCaller} caller - original Agent. @param {import('./task-store.ts').TaskAccess} access - original task/run. @param  lease - original lease. @param {string} stamp - captured binding. @param {boolean} [write] - enforce task write admission. @returns {void} no changed authorization is allowed to reach a guest. */
+    /** @param {ResolvedCaller} caller - original Agent. @param {import('./task-store.ts').TaskAccess} access - original task/run. @param  lease - original lease. @param {string} stamp - captured binding. @param {boolean} [write] - enforce task write admission. @returns {void} no changed binding is allowed to reach a guest. */
     assertCurrent(caller: ResolvedCaller, access: import('./task-store.ts').TaskAccess, lease: ControlLease, stamp: string, write?: boolean): void;
     /**
      * Token for one live Agent object, minted on first sight.
@@ -146,11 +151,6 @@ export declare class BrowserFlowService {
             }[];
         };
         procedural_law_index: {
-            goal: {
-                text: string;
-                source: string;
-            };
-            constraints: string[];
             criteria: import("./graph/protocol.ts").Criterion[];
             waiting: {
                 id: string;
@@ -164,6 +164,29 @@ export declare class BrowserFlowService {
                 sourceSeq: number;
                 type: string;
             }[];
+            constraintSources?: {
+                dispatch: {
+                    owner: string;
+                    origins: string[];
+                    checks: string[];
+                };
+                conditions: {
+                    hostChecked: string[];
+                    agentAuthored: {
+                        operation: string;
+                        evaluatedBy: string;
+                    };
+                };
+                hints: {
+                    owner: string;
+                    text: string[];
+                };
+            } | undefined;
+            goal: {
+                text: string;
+                source: string;
+            };
+            constraints: string[];
         };
         technical_law_index: {
             [x: string]: unknown;
@@ -222,6 +245,18 @@ export declare class BrowserFlowService {
                 status: string;
                 reason: string;
             };
+            goalFocus?: {
+                total: number;
+                items: {
+                    id: string;
+                    text: string;
+                    directions: string[];
+                    evidence: string[];
+                    details: string;
+                }[];
+                query: string;
+                truncated: boolean;
+            } | undefined;
         };
         instructions: {
             text: string;
@@ -240,12 +275,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -259,12 +296,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -273,12 +312,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -287,12 +328,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -301,12 +344,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -315,12 +360,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -430,6 +477,18 @@ export declare class BrowserFlowService {
                 status: string;
                 reason: string;
             };
+            goalFocus?: {
+                total: number;
+                items: {
+                    id: string;
+                    text: string;
+                    directions: string[];
+                    evidence: string[];
+                    details: string;
+                }[];
+                query: string;
+                truncated: boolean;
+            } | undefined;
         };
         instructions: {
             text: string;
@@ -448,12 +507,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -467,12 +528,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -481,12 +544,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -495,12 +560,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -509,12 +576,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -523,12 +592,14 @@ export declare class BrowserFlowService {
                 text?: string | undefined;
                 proofSource?: string | null | undefined;
                 evidenceVerification?: string | null | undefined;
-                data: Record<string, unknown>;
                 summary: string;
+                goal_ids?: string[] | undefined;
+                data: Record<string, unknown>;
+                recordedState?: string | undefined;
+                state: string;
                 id: string;
                 kind: import("./task-exploration.ts").ExplorationKind;
                 source: "agent" | "host" | "user_declared";
-                state: string;
                 asset_ids: string[];
                 sourceSeq?: number;
             }[];
@@ -588,11 +659,7 @@ export declare class BrowserFlowService {
             details?: Record<string, unknown>;
         };
     };
-    /**
-     * Resolve the control lease of one caller.
-     * @param {ResolvedCaller} caller - resolved caller.
-     * @returns  lease verdict.
-     */
+    /** Resolve an existing routing binding; writes and waits never acquire one. */
     leaseOf(caller: ResolvedCaller): {
         ok: false;
         error: {
@@ -604,8 +671,26 @@ export declare class BrowserFlowService {
         ok: true;
         value: ControlLease;
     };
+    /** Hide superseded reports of the same guest or restored sidebar tab. */
+    private routingConnections;
+    /** Page reads and explicit file inputs select a target while the plugin is loaded. */
+    ensureBinding(caller: ResolvedCaller, pageId?: string): Result<ControlLease>;
+    /** Snapshot before taking commands, so the Client starts at the next unconsumed sequence. */
+    panelBinding(instanceId: string, generation: number, sessionId: string): {
+        pagePolicy?: import("./task-adapters.ts").PagePolicy | undefined;
+        task: import("./task-scope.ts").RunScope;
+        controlLeaseId: string;
+        lease: string;
+        partition: string;
+        tabId: string;
+        documentToken: string;
+        epoch: number;
+        nextSequence: number;
+        connectionGeneration: number;
+        origins: string[];
+    } | null;
     /**
-     * List the pages this caller could be authorized for.
+     * List the pages available to this Session without creating a binding.
      * @param {ResolvedCaller} caller - resolved caller.
      * @returns  page list.
      */
@@ -642,9 +727,11 @@ export declare class BrowserFlowService {
                 tabId: string;
                 url: string;
                 title: string;
-                authorized: boolean;
+                pageId: string;
+                bound: boolean;
             }[];
-            authorization: string;
+            bindingMode: string;
+            currentPageId: string | null;
         };
     };
     /**
@@ -666,7 +753,7 @@ export declare class BrowserFlowService {
         [x: string]: unknown;
     };
     /**
-     * Observe the authorized page.
+     * Observe the current Session page.
      * @param {ResolvedCaller} caller - resolved caller.
      * @param {AbortSignal} signal - cancellation.
      * @param {string} [view] - page, scoped import evidence or task.
@@ -680,6 +767,7 @@ export declare class BrowserFlowService {
         query?: unknown;
         documentToken?: string;
         elementRef?: string;
+        pageId?: string;
     }): Promise<{
         ok: false;
         error: {
@@ -706,6 +794,7 @@ export declare class BrowserFlowService {
         query?: unknown;
         documentToken?: string;
         elementRef?: string;
+        pageId?: string;
     }): Promise<{
         ok: false;
         error: {
@@ -718,7 +807,7 @@ export declare class BrowserFlowService {
         value: object;
     }>;
     /**
-     * Locate elements on the authorized page.
+     * Locate elements on the current Session page.
      * @param {ResolvedCaller} caller - resolved caller.
      * @param  query - `{ by, value, name? }`.
      * @param {AbortSignal} signal - cancellation.
@@ -819,11 +908,10 @@ export declare class BrowserFlowService {
      * @returns {object} release receipt.
      */
     release(caller: ResolvedCaller): {
-        ok: false;
-        error: {
-            code: string;
-            message: string;
-            details?: Record<string, unknown>;
+        ok: true;
+        value: {
+            revoked: string[];
+            pageRetained: boolean;
         };
     } | {
         ok: true;
@@ -879,26 +967,16 @@ export declare class BrowserFlowService {
      * @returns {Promise<Response>} applied invalidations.
      */
     handleInvalidate(request: Request): Promise<Response>;
+    /** Validate one request against its registered Session connection. */
+    private panelRequest;
+    /** Task lifecycle and user input, independent of automatic page binding. */
+    handleTask(request: Request): Promise<Response>;
+    private taskOwned;
+    /** Explicit file input; no browser/page approval operation exists. */
+    handleFiles(request: Request): Promise<Response>;
+    private filesOwned;
     /**
-     * `POST /authorize`: the user's explicit authorization of one page.
-     *
-     * The panel supplies the Session and the page; the Host resolves the live
-     * Agent itself and refuses when the Session has no live Agent. The panel
-     * never supplies an Agent identity.
-     * @param {Request} request - request.
-     * @returns {Promise<Response>} authorization receipt.
-     */
-    handleAuthorize(request: Request): Promise<Response>;
-    /** @param {Request} request - existing authenticated authorize route. @returns {Promise<Response>} owned task/page/file operation. */
-    authorizeOwned(request: Request): Promise<Response>;
-    /**
-     * `POST /revoke`: the user's explicit revocation.
-     * @param {Request} request - request.
-     * @returns {Promise<Response>} revocation receipt.
-     */
-    handleRevoke(request: Request): Promise<Response>;
-    /**
-     * `GET /status`: page and authorization state for the panel.
+     * `GET /status`: page and routing state for the runtime.
      * @param {Request} request - request.
      * @returns {Promise<Response>} status.
      */

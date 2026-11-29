@@ -1,3 +1,21 @@
+export declare function constraintSources(task: import('./task-store.ts').TaskData): {
+    dispatch: {
+        owner: string;
+        origins: string[];
+        checks: string[];
+    };
+    conditions: {
+        hostChecked: string[];
+        agentAuthored: {
+            operation: string;
+            evaluatedBy: string;
+        };
+    };
+    hints: {
+        owner: string;
+        text: string[];
+    };
+};
 /** @param {import('./task-store.ts').TaskData} task - opened task. @param {import('./graph/protocol.ts').GraphConfig} config - resolved graph limits. @returns {import('./graph/protocol.ts').GraphInput} safe replay input without original assets or physical paths. */
 export declare function graphInput(task: import('./task-store.ts').TaskData, config: import('./graph/protocol.ts').GraphConfig): import('./graph/protocol.ts').GraphInput;
 /** @param {import('./task-store.ts').TaskData} task - current Host data. @param {number} budget - optional display budget. @param {Record<string,unknown>|undefined} derived - validated Go view. @param {string} reason - component status. @param {boolean} writable - current durable writer availability. @param {string} [projectionId] - kernel-versioned safe input identity. @returns {Record<string,unknown>} five-module view with Host authority over safety and criteria. */
@@ -15,11 +33,6 @@ export declare function taskView(task: import('./task-store.ts').TaskData, budge
         }[];
     };
     procedural_law_index: {
-        goal: {
-            text: string;
-            source: string;
-        };
-        constraints: string[];
         criteria: import("./graph/protocol.ts").Criterion[];
         waiting: {
             id: string;
@@ -33,6 +46,29 @@ export declare function taskView(task: import('./task-store.ts').TaskData, budge
             sourceSeq: number;
             type: string;
         }[];
+        constraintSources?: {
+            dispatch: {
+                owner: string;
+                origins: string[];
+                checks: string[];
+            };
+            conditions: {
+                hostChecked: string[];
+                agentAuthored: {
+                    operation: string;
+                    evaluatedBy: string;
+                };
+            };
+            hints: {
+                owner: string;
+                text: string[];
+            };
+        } | undefined;
+        goal: {
+            text: string;
+            source: string;
+        };
+        constraints: string[];
     };
     technical_law_index: {
         [x: string]: unknown;
@@ -91,6 +127,18 @@ export declare function taskView(task: import('./task-store.ts').TaskData, budge
             status: string;
             reason: string;
         };
+        goalFocus?: {
+            total: number;
+            items: {
+                id: string;
+                text: string;
+                directions: string[];
+                evidence: string[];
+                details: string;
+            }[];
+            query: string;
+            truncated: boolean;
+        } | undefined;
     };
 } | {
     basic_law_index: {
@@ -162,5 +210,17 @@ export declare function taskView(task: import('./task-store.ts').TaskData, budge
             status: string;
             reason: string;
         };
+        goalFocus?: {
+            total: number;
+            items: {
+                id: string;
+                text: string;
+                directions: string[];
+                evidence: string[];
+                details: string;
+            }[];
+            query: string;
+            truncated: boolean;
+        } | undefined;
     };
 };

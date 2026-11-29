@@ -114,3 +114,45 @@ it('keeps independently readable history available when writer acquisition fails
   assert.equal(readOnly.openTask(loaded).manifest.goal,spec.goal)
   assert.throws(()=>readOnly.openTask(loaded,true),{code:'task_unavailable'})
 })
+
+for(const variant of ['omitted','empty'] as const)it(`generic ${variant} site scope admits only HTTP(S) and survives revision plus recovery`,async t=>{
+  const {store,root,profile}=await fixture(t)
+  const access=await store.create('ordinary-session',{goal:'Inspect ordinary Session web pages',...(variant==='empty'?{origins:[]}:{})})
+  assert.deepEqual(store.openTask(access).manifest.origins,[])
+  for(const url of ['https://first.example/path','http://second.example:8080/path'])assert.doesNotThrow(()=>store.assertPage(access,url))
+  for(const url of ['file:///tmp/private.html','about:blank','data:text/html,private','ftp://first.example/path','invalid'])assert.throws(()=>store.assertPage(access,url),{code:'task_scope_mismatch'})
+  const restricted=await store.revise(access,{origins:['https://first.example']})
+  assert.doesNotThrow(()=>store.assertPage(restricted,'https://first.example/path'))
+  assert.throws(()=>store.assertPage(restricted,'https://second.example/path'),{code:'task_scope_mismatch'})
+  const current=await store.revise(restricted,{goal:'Continue exploration',origins:[]})
+  assert.doesNotThrow(()=>store.assertPage(current,'https://second.example/path'))
+  await store.close()
+  const restored=new TaskStore(root,profile,100);t.after(()=>restored.close())
+  const recovered=await restored.forSession('ordinary-session')
+  assert.equal(restored.openTask(recovered).readOnly,false)
+  assert.equal(restored.openTask(recovered).manifest.goal,'Continue exploration')
+  assert.deepEqual(restored.openTask(recovered).manifest.origins,[])
+  assert.doesNotThrow(()=>restored.assertPage(recovered,'https://third.example/path'))
+  assert.throws(()=>restored.assertPage(recovered,'file:///tmp/private.html'),{code:'task_scope_mismatch'})
+})
+
+it('malformed generic origin scopes are rejected instead of becoming unrestricted',async t=>{
+  const {store}=await fixture(t)
+  for(const origins of [null,false,'https://first.example',{},['https://first.example/path'],['https://first.example','https://first.example']]){
+    await assert.rejects(store.create('invalid-scope-session',{goal:'Keep invalid scope closed',origins}),{code:'invalid_request'})
+    assert.equal(store.current('invalid-scope-session'),undefined)
+  }
+  const access=await store.create('invalid-scope-session',{goal:'A deliberate empty scope',origins:[]})
+  assert.deepEqual(store.openTask(access).manifest.origins,[])
+})
+
+it('definition-backed tasks keep a nonempty scope and reject empty-scope definitions or revisions',async t=>{
+  const {store,root}=await fixture(t)
+  const valid=syntheticDefinition({root,id:'scoped-definition'})
+  const access=await store.create('scoped-session',{definitionId:valid.definition.id,workflowRef:'read',goal:'Follow scoped instructions'})
+  assert.throws(()=>store.assertPage(access,'https://outside.example/'),{code:'task_scope_mismatch'})
+  await assert.rejects(store.revise(access,{origins:[]}),{code:'invalid_request'})
+  const invalid=syntheticDefinition({root,id:'empty-definition'})
+  await writeFile(join(invalid.dir,'definition.json'),JSON.stringify({...invalid.definition,origins:[]}))
+  await assert.rejects(store.create('empty-definition-session',{definitionId:invalid.definition.id,workflowRef:'read',goal:'Must remain invalid'}),{code:'definition_unavailable'})
+})

@@ -38,7 +38,8 @@ describe('passive observer build exception',()=>{
 /** Evaluate the bundle in a fake loader and return the captured handoff. */
 function loadBundle() {
   const handoffs = new Map<string,BundleRegistration>()
-  const sandbox = { window: { __ModuleLoader__: { load: (handoff:BundleRegistration) => handoffs.set(handoff.id, handoff) } } }
+  const loader = { load: (handoff:BundleRegistration) => handoffs.set(handoff.id, handoff) }
+  const sandbox = { window: Object.assign(new EventTarget(), { __ModuleLoader__: loader }) }
   // The bundle references `window` and `document` only inside the factory; a
   // plain function scope is enough to register it without a DOM.
   const evaluate = new Function('window', `${bundle}\nreturn window.__ModuleLoader__`)
@@ -142,7 +143,7 @@ describe('client bundle registration', () => {
     assert.equal(/^import\s|^export\s/m.test(bundle), false, 'no module syntax may survive')
   })
 
-  it('applies against a realistic client context and registers its controls and owned styles', t => {
+  it('applies against a realistic client context and registers its runtime, controls and owned styles', async t => {
     const styles=styleDocument(t)
     // This is the only path that executes `src/client.ts`: the bundle's own
     // `apply`. It asserts the exact registrations the Harness slot system
@@ -156,6 +157,8 @@ describe('client bundle registration', () => {
       throw new Error(`unexpected require ${specifier}`)
     })
     const effects:(void|(()=>void|Promise<void>))[] = []
+    const disposeEffects=async()=>{for(const disposer of effects.splice(0).reverse())if(disposer)await disposer()}
+    t.after(disposeEffects)
     const localeRegistrations:{namespace:string;copy:typeof import('../src/panel.ts').COPY}[] = []
     const tabTypes:import('../src/client.ts').TabDefinition[] = []
     const slotRegistrations:{options:import('../src/client.ts').SlotSpec;component:(...args:never[])=>unknown}[] = []
@@ -200,12 +203,12 @@ describe('client bundle registration', () => {
       assert.equal(typeof registration.component, 'function')
     }
 
-    // Everything is an effect, so unloading removes the UI.
-    assert.equal(effects.length, 3)
+    // Unloading owns both the background runtime and presentation effects.
+    assert.equal(effects.length, 4)
     assert.equal(styles.length,1)
-    for(const dispose of effects)if(dispose)dispose()
-    assert.equal(styles.length,0)
     for (const disposer of effects) assert.equal(typeof disposer, 'function')
+    await disposeEffects()
+    assert.equal(styles.length,0)
   })
 })
 

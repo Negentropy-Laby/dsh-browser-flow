@@ -1,6 +1,6 @@
 import { TASK, TASK_VIEW } from './helpers/task-scope.ts'
 /**
- * The panel-side execution gate.
+ * The plugin runtime execution gate.
  *
  * The Host chooses what to dispatch; the panel must still refuse a command that
  * does not address the authorization it holds. Before this gate existed a
@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { navigationEvent, refuseCommand } from '../src/clientcore.ts'
 
-/** The authorization a panel holds. */
+/** The binding a runtime holds. */
 const binding = {
   lease: 'guest-1',
   task:TASK, controlLeaseId: 'lease-1',
@@ -40,14 +40,14 @@ function verdict(candidate: object, held: object | undefined, generation: number
   return refused === undefined ? 'accepted' : refused.error.code
 }
 
-describe('a command must address the authorization the panel holds', () => {
+describe('a command must address the binding the runtime holds', () => {
   it('accepts the exact command the Host minted for this authorization', () => {
     assert.equal(verdict(command, binding, 3), 'accepted')
   })
 
   it('refuses a command minted for another control lease', () => {
-    // The user authorized a different page; this command belongs to the old one.
-    assert.equal(verdict({ ...command, leaseId: 'lease-2' }, binding, 3), 'not_authorized')
+    // The Host bound a different page; this command belongs to the old one.
+    assert.equal(verdict({ ...command, leaseId: 'lease-2' }, binding, 3), 'page_replaced')
   })
 
   it('refuses a command from an earlier panel connection', () => {
@@ -64,8 +64,8 @@ describe('a command must address the authorization the panel holds', () => {
     assert.equal(verdict({ ...command, sequence: 5 }, binding, 3), 'accepted', 'the exact next sequence passes')
   })
 
-  it('refuses every command when the panel holds no authorization', () => {
-    assert.equal(verdict(command, undefined, 3), 'not_authorized')
+  it('refuses every command when the runtime holds no binding', () => {
+    assert.equal(verdict(command, undefined, 3), 'page_unavailable')
   })
 })
 

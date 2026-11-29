@@ -20,6 +20,7 @@
   ],
   "exclude": [
     "src/client.ts",
+    "src/client-runtime.ts",
     "src/clientcore.ts",
     "src/import-page.ts",
     "src/panel.ts",

@@ -8,6 +8,7 @@ import {resolve,join} from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {BrowserFlowService} from '../src/index.ts'
 import {resolveConfig} from '../src/config.ts'
+import { qualificationTarget } from './helpers/harness-target.ts'
 import {identityProgram,findProgram,actProgram} from '../src/pagecode.ts'
 import {importProgram} from '../src/import-page.ts'
 import {workbook,scope,people} from './import-fixture.ts'
@@ -23,11 +24,12 @@ const mainProgram=(name:string,...args:unknown[])=>`(${programs[name]})(${requir
 const pageProgram=(name:string)=>`(${programs[name]})()`
 const identity=expectRecord(await evaluate(mainProgram('desktopIdentity')))
 assert.equal(resolve(expectString(identity.appPath)).toLowerCase(),resolve(spec.cwd,'apps','desktop').toLowerCase(),'owned target Desktop')
+const target = await qualificationTarget(spec.cwd, expectString(identity.appVersion))
 const html=await readFile(new URL('../.cache/fixtures/bjrsj-import.html',import.meta.url),'utf8')
 const root=await mkdtemp(join(resolve('.cache'),'native-import-'));const file=join(root,'input.xlsx');const bytes=workbook();await writeFile(file,bytes,{flag:'wx'})
 const tasksDir=join(root,'tasks');await mkdir(join(tasksDir,'synthetic'),{recursive:true});await writeFile(join(tasksDir,'synthetic','steps.md'),'Synthetic fixture only; stop at the strict verifier result. No final submission.\n');await writeFile(join(tasksDir,'synthetic','definition.json'),JSON.stringify({schemaVersion:1,id:'synthetic',version:'1',adapter:'bjrsj',adapterVersion:1,origins:['https://fuwu.rsj.beijing.gov.cn'],resources:['steps.md'],workflows:[{id:'import',skill:'synthetic-import',description:'Synthetic native verification',instructions:['steps.md'],resources:[],stopBoundary:'import_confirmed'}]}));
 const sha256=createHash('sha256').update(bytes).digest('hex')
-const receipt:{recordedAt:string;appVersion:unknown;mainPid:unknown;electron:unknown;node:unknown;chrome:unknown;surface:string;cases:Record<string,unknown>[];passed?:boolean;failure?:string}={recordedAt:new Date().toISOString(),appVersion:identity.appVersion,mainPid:identity.pid,electron:expectRecord(identity.versions).electron,node:expectRecord(identity.versions).node,chrome:expectRecord(identity.versions).chrome,surface:'isolated synthetic BrowserWindow in owned Desktop; service-driven six-tool fixture; not a normal Agent turn or real portal',cases:[]}
+const receipt:{recordedAt:string;target:string;appVersion:string;mainPid:unknown;electron:unknown;node:unknown;chrome:unknown;surface:string;cases:Record<string,unknown>[];passed?:boolean;failure?:string}={recordedAt:new Date().toISOString(),target:target.commit,appVersion:target.version,mainPid:identity.pid,electron:expectRecord(identity.versions).electron,node:expectRecord(identity.versions).node,chrome:expectRecord(identity.versions).chrome,surface:'isolated synthetic BrowserWindow in owned Desktop; service-driven six-tool fixture; not a normal Agent turn or real portal',cases:[]}
 let fixtureId:number|undefined
 async function page(source:string){return evaluate(mainProgram('executeFixturePage',fixtureId,source))}
 try {
@@ -41,9 +43,8 @@ try {
       const panelPage={lease:'guest',partition:'fixture',documentToken:doc,url:'https://fuwu.rsj.beijing.gov.cn/fixture'}
       service.state.registerConnection({connectionGeneration:1,sessionId:agent.id,panel:{instanceId:'panel',pages:[panelPage]}})
       await service.tasks.create(agent.id,{definitionId:'synthetic',workflowRef:'import',goal:'Synthetic native case '+kind+' '+transport+' '+mode})
-      const binding={instanceId:'panel',connectionGeneration:1,sessionId:agent.id,...panelPage}
-      const post=async (body:object)=>(await service.handleAuthorize(new Request('http://localhost/api/browser-flow/authorize',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:4,...binding,...body})}))).json()
-      assert.equal((await post({})).ok,true)
+      const binding={instanceId:'panel',connectionGeneration:1,sessionId:agent.id}
+      const post=async (body:object)=>(await service.handleFiles(new Request('http://localhost/api/browser-flow/files',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:5,...binding,...body})}))).json()
       const preview=await post({fileOperation:'prepare',path:file,scope:{...scope,kind}});assert.equal(preview.ok,true,JSON.stringify(preview))
       assert.equal((await post({fileOperation:'confirm',fileGrantId:preview.value.fileGrantId})).ok,true)
       const caller=expectOk(service.resolveCaller({agent}))
@@ -57,7 +58,7 @@ try {
       do{observed=await tool('browser_observe',{view:'bjrsj_import'});assert.equal(observed.ok,true,JSON.stringify(observed));if(Date.now()>deadline)throw new Error('unit observation never became verified')}while(expectRecord(expectRecord(observed.value).import).identity!=='verified')
       const upload=await tool('browser_find',{by:'text',value:'上传申报信息'});assert.equal(upload.ok,true)
       if(mode==='idle-timeout'){do{observed=await tool('browser_observe',{view:'bjrsj_import'});if(Date.now()>deadline)throw new Error('idle observer never closed')}while(expectRecord(expectRecord(expectOk(observed)).import).cleanupStatus==='pending')}
-      if(mode==='revoked')assert.equal(expectOk(service.release(caller)).pageRetained,true)
+      if(mode==='revoked')assert.equal(service.release(caller).value.pageRetained,true)
       const selected=await tool('browser_act',{action:'set_file',fileGrantId:preview.value.fileGrantId,documentToken:expectRecord(upload.value).documentToken,elementRef:expectRecord(expectRecord(upload.value).match).elementRef})
       let verdict='not_selected'
       if(expected!=='not_selected'){
@@ -75,8 +76,8 @@ try {
       assert.equal(expectRecord(expectRecord(browser).fixture).changeEvents,expected==='not_selected'?0:1);assert.equal(expectRecord(expectRecord(browser).fixture).submitClicks,0)
       assert.equal(network.length,expected==='not_selected'?0:mode==='double-request'?2:1)
       for(const request of network){assert.equal(expectRecord(request).bytes,bytes.length);assert.equal(expectRecord(request).sha256,sha256)}
-      if(mode!=='revoked')assert.equal(expectOk(service.release(caller)).pageRetained,true)
-      assert.equal((await service.observe(caller,new AbortController().signal,'bjrsj_import')).ok,false)
+      if(mode!=='revoked')assert.equal(service.release(caller).value.pageRetained,true)
+      assert.equal(service.leaseOf(caller).ok,false)
       const response=await page(pageProgram('fixtureResponse'));
       const cleanup=await page(importProgram({mode:'dispose',owner:importOwner}))
       const restored=await page(pageProgram('fixtureRestored'));assert.equal(restored,true)

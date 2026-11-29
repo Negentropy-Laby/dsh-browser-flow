@@ -1,5 +1,5 @@
 import {expectOk,expectString,present,expectRecord,expectList,expectFailure} from './helpers/assertions.ts'
-import type {HostRuntime} from './helpers/host-runtime.ts'
+import { mountToolRegistry, registeredTools, type HostRuntime } from './helpers/host-runtime.ts'
 /** Explicit Windows target-artifact fixture. It does not establish real website acceptance. */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, readFile, writeFile, open, type FileHandle } from 'node:fs/promises'
@@ -8,7 +8,7 @@ import {mock} from 'node:test'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { execFileSync } from 'node:child_process'
+import { qualificationTarget } from './helpers/harness-target.ts'
 import { createHash } from 'node:crypto'
 import {performance} from 'node:perf_hooks'
 import {GraphWorkers} from '../lib/host/graph/worker.js'
@@ -76,10 +76,7 @@ async function main(){
  if(process.platform!=='win32'||process.arch!=='x64')throw new Error('NOT_RUN: this fixture requires Windows x64')
  const checkout=process.env.DSH_CHECKOUT??process.argv[2],receipt=process.env.DSH_BF_GRAPH_RECEIPT??process.argv[3]
  if(!checkout||!receipt)throw new Error('Set explicit DSH_CHECKOUT and private DSH_BF_GRAPH_RECEIPT')
- const expected='687f282e8625c6b8d11ff58211a90524be2e4317'
- const sha=execFileSync(process.env.DSH_GIT??process.argv[4]??'git',['-C',checkout,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
- assert.equal(sha,expected)
- assert.equal(execFileSync(process.env.DSH_GIT??process.argv[4]??'git',['-C',checkout,'status','--porcelain','-uno'],{encoding:'utf8'}).trim(),'')
+ const {commit: sha, version} = await qualificationTarget(checkout, undefined, process.env.DSH_GIT ?? process.argv[4])
  const load=(path:string)=>import(pathToFileURL(join(checkout,path)).href)
  const {Context}=await load('vendor/cordis/lib/index.js'),toolsModule=await load('packages/core/tools/lib/index.js'),provider=await load('packages/subprocess/subprocess-local/lib/index.js')
  const plugin=await import('../lib/host/index.js'),scratch=await mkdtemp(join(tmpdir(),'bf-target-graph-'))
@@ -88,26 +85,27 @@ async function main(){
  try{
   context.provide('profileContext',{name:'qualification',home:scratch});context.provide('systemPrompt',{tools:()=>()=>{},section:()=>()=>{}})
   await context.plugin(toolsModule.default??toolsModule.ToolRuntime)
+  await mountToolRegistry(context, checkout)
   await context.plugin(provider.default)
   const runtime=context.subprocess,original=runtime.spawn
   runtime.spawn=function(spec:Parameters<import('../src/graph/protocol.ts').SubprocessPort['spawn']>[0]){const handle=original.call(this,spec);owned.push(handle);return handle}
   restoreSpawn=()=>{Reflect.deleteProperty(runtime,'spawn')}
   context.provide('agents',{get:(id:string)=>agents.get(id)})
   context.provide('connection',{fetch:{register:(route:import('../src/index.ts').FetchRoute)=>{routes.set(route.path,route);return()=>routes.delete(route.path)}}})
-  await context.plugin({inject:plugin.inject,apply:(ctx:import('../src/index.ts').HostContext)=>plugin.apply(ctx,{localTasksDir:join(scratch,'tasks')})})
-  assert.equal(context.tools.schemas().filter((row)=>row.name.startsWith('browser_')).length,6);assert.equal(routes.size,7);checks.push('six tools and seven routes')
-  async function post(path:string,body:object){const response=await routes.get('/api/browser-flow/'+path).fetch(new Request('http://fixture.test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:4,...body})}));const value=await response.json();assert.equal(value.ok,true,JSON.stringify(value));return value.value}
+  const mounted = context.plugin({inject:plugin.inject,apply:(ctx:import('../src/index.ts').HostContext)=>plugin.apply(ctx,{localTasksDir:join(scratch,'tasks')})})
+  await mounted
+  assert.equal(registeredTools(context.tools).filter((row)=>row.name.startsWith('browser_')).length,6);assert.equal(routes.size,7);checks.push('six tools and seven routes')
+  async function post(path:string,body:object){const response=await routes.get('/api/browser-flow/'+path).fetch(new Request('http://fixture.test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:5,...body})}));const value=await response.json();assert.equal(value.ok,true,JSON.stringify(value));return value.value}
   const outputs:Record<string,unknown>={}
   for(const id of ['a','b'] as const){
    const sessionId='graph-'+id,instanceId='panel-'+id
    const page={lease:'synthetic-guest-'+id,partition:'synthetic-'+id,documentToken:'document-'+id,url:'https://'+id+'.example/fixture'}
    await post('hello',{kind:'hello',connectionGeneration:1,sessionId,panel:{instanceId,pages:[page]}})
-   const task=await post('authorize',{instanceId,connectionGeneration:1,sessionId,taskOperation:'create',spec:{workflowRef:'generic',goal:'Synthetic graph '+id,origins:['https://'+id+'.example'],criteria:['A free criterion stays unverified']}})
+   const task=await post('task',{instanceId,connectionGeneration:1,sessionId,taskOperation:'create',spec:{workflowRef:'generic',goal:'Synthetic graph '+id,origins:['https://'+id+'.example'],criteria:['A free criterion stays unverified']}})
    if(id==='a')firstScope=task.task
-   await post('authorize',{instanceId,connectionGeneration:1,sessionId,...page})
    const result=await present(context.tools.get('browser_observe')).execute({view:'task'},{agent:agents.get(sessionId),signal:new AbortController().signal})
    assert.equal(result.ok,true);assert.equal(expectRecord(expectRecord(expectRecord(result.value).active_context).graph).status,'ready',JSON.stringify(result))
-   assert.equal(expectRecord(expectRecord(expectRecord(result.value).active_context).graph).kernelVersion,'5')
+   assert.equal(expectRecord(expectRecord(expectRecord(result.value).active_context).graph).kernelVersion,'6')
    assert.equal(expectRecord(result.value).businessVerdict,'unverified');outputs[id]=result
    const exec={agent:agents.get(sessionId),signal:new AbortController().signal}
    for(const ref of ['graph:assets','graph:exploration','coverage']){
@@ -130,14 +128,14 @@ async function main(){
    assert.equal(expectRecord(expectRecord(original.data).resourceIdentity).snapshotKind,'observation')
    checks.push(`Windows ${id} Host owns ordinary observation flags in results and original snapshots`)
    assert.equal((await present(context.tools.get('browser_release')).execute({},exec)).ok,true)
-   assert.equal(expectFailure(await present(context.tools.get('browser_observe')).execute({},exec)).code,'not_authorized')
-   assert.equal(expectFailure(await present(context.tools.get('browser_act')).execute({action:'click',documentToken:page.documentToken,elementRef:'synthetic-element'},exec)).code,'not_authorized')
+   assert.equal((await post('poll',{instanceId,connectionGeneration:1,sessionId,pages:[page]})).binding,null,'idle polling cannot restore the released binding')
+   assert.equal(expectFailure(await present(context.tools.get('browser_act')).execute({action:'click',documentToken:page.documentToken,elementRef:'synthetic-element'},exec)).code,'stale_observation')
    const waiting=await present(context.tools.get('browser_act')).execute({action:'await_user',wait:{kind:'other_user_input',reason:'Synthetic wait '+id,resumeCondition:'An actual new user response'}},{agent:agents.get(sessionId),signal:new AbortController().signal})
    assert.equal(waiting.ok,true)
    const view=await present(context.tools.get('browser_observe')).execute({view:'task'},{agent:agents.get(sessionId),signal:new AbortController().signal})
    assert.equal(expectRecord(expectRecord(expectRecord(expectOk(view)).active_context).waiting).reason,'Synthetic wait '+id)
   }
-  assert.ok(!JSON.stringify(outputs.b).includes(firstScope.taskId));checks.push('actual Windows managed Go workers','task isolation','Host criteria remain unverified','Agent tool waits','release independent of graph','released synthetic binding rejects reads and writes')
+  assert.ok(!JSON.stringify(outputs.b).includes(firstScope.taskId));checks.push('actual Windows managed Go workers','task isolation','Host criteria remain unverified','Agent tool waits','release independent of graph','released synthetic binding stays detached and rejects stale writes')
   checks.push('both dual views and Host coverage through mounted Windows tools','new detail continuations require projection identity')
   const readA=()=>present(context.tools.get('browser_observe')).execute({view:'task'},{agent:agents.get('graph-a'),signal:new AbortController().signal})
   const before=await readA(),count=owned.length
@@ -247,20 +245,20 @@ async function main(){
    assert.ok(expectList(JSON.parse(expectString(details.text))).every(c=>expectRecord(c).status!=='passed'))
    checks.push('changed bytes with fixed reported metadata invalidate Host proof and stale graph','fact detail independently rechecks evidence')
   }finally{await store.close();await detachEvidence();await evidenceGraph.close()}
-  // Exercise generation 2 through the mounted Windows Host tool runtime.
+  // Exercise generation 3 through the mounted Windows Host tool runtime.
   const genericFacts:string[]=[]
   for(const suffix of ['one','two']){
    const sessionId='generic-'+suffix,instanceId='generic-panel-'+suffix,agent={id:sessionId}
    agents.set(sessionId,agent)
    const page={lease:'generic-guest-'+suffix,partition:'generic-partition-'+suffix,documentToken:'generic-document-'+suffix,url:'https://'+suffix+'.example/neutral'}
    await post('hello',{kind:'hello',connectionGeneration:1,sessionId,panel:{instanceId,pages:[page]}})
-   await post('authorize',{instanceId,connectionGeneration:1,sessionId,taskOperation:'create',spec:{goal:'Establish a synthetic outcome',origins:['https://'+suffix+'.example']}})
-   await post('authorize',{instanceId,connectionGeneration:1,sessionId,...page})
+   await post('task',{instanceId,connectionGeneration:1,sessionId,taskOperation:'create',spec:{goal:'Establish a synthetic outcome',origins:['https://'+suffix+'.example']}})
    const exec={agent,signal:new AbortController().signal}
    const tool=async(name:string,args:Record<string,unknown>)=>expectRecord(expectOk(await present(context.tools.get(name)).execute(args,exec)))
    let request=0
    const explore=async(command:Record<string,unknown>)=>{const summary=await tool('browser_observe',{view:'task'});return tool('browser_act',{action:'explore',explore:command,requestId:'windows-'+(++request),expectedVersion:summary.contextVersion})}
-   await explore({op:'add_intent',summary:'Inspect the actual synthetic outcome'})
+   const goals=await tool('browser_observe',{view:'task',query:{op:'list_goals'}})
+   await explore({op:'add_intent',goal_ids:[expectRecord(expectList(expectRecord(goals.value).items)[0]).id],summary:'Inspect the actual synthetic outcome'})
    await explore({op:'claim_intent'})
    const observing=present(context.tools.get('browser_observe')).execute({view:'table'},exec)
    const polled=await post('poll',{instanceId,connectionGeneration:1,sessionId,pages:[page]}),command=polled.commands[0]
@@ -279,10 +277,14 @@ async function main(){
    assert.ok(expectString(detail.text).includes('fact'))
    if(suffix==='two')assert.equal(expectFailure(await present(context.tools.get('browser_observe')).execute({view:'task',query:{op:'node_detail',id:genericFacts[0]}},exec)).code,'task_not_bound')
   }
-  checks.push('Windows generation-2 goals/intents/facts and source-backed assertions through mounted tools','Windows completion revokes control and remains readable without claiming trusted business verdict','Windows generation-2 semantic and resource isolation')
-  await context.fiber.dispose();assert.ok((await Promise.all(owned.map(handle=>handle.waitForExit()))).every(Boolean));assert.equal(context.tools?.schemas().filter((row)=>row.name.startsWith('browser_')).length??0,0);checks.push('awaited provider and plugin disposal')
+  checks.push('Windows generation-3 goals/intents/facts and source-backed assertions through mounted tools','Windows completion revokes control and remains readable without claiming trusted business verdict','Windows generation-3 semantic and resource isolation')
+  await mounted.dispose()
+  assert.equal(registeredTools(context.tools).filter(row => row.name.startsWith('browser_')).length, 0)
+  await context.fiber.dispose()
+  assert.ok((await Promise.all(owned.map(handle=>handle.waitForExit()))).every(Boolean))
+  checks.push('awaited provider and plugin disposal')
   const manifest=JSON.parse(await readFile(new URL('../lib/native/manifest.json',import.meta.url),'utf8'))
-  const result={recordedAt:new Date().toISOString(),status:'PASS',kind:'target-artifact fixture; synthetic task calls, not normal Agent or website acceptance',target:sha,node:process.version,platform:process.platform,checks,timings,native:manifest,hostSha256:createHash('sha256').update(await readFile(new URL('../lib/host/index.js',import.meta.url))).digest('hex')}
+  const result={recordedAt:new Date().toISOString(),status:'PASS',kind:'target-artifact fixture; synthetic task calls, not normal Agent or website acceptance',target:sha,harnessVersion:version,node:process.version,platform:process.platform,checks,timings,native:manifest,hostSha256:createHash('sha256').update(await readFile(new URL('../lib/host/index.js',import.meta.url))).digest('hex')}
   await writeFile(resolve(receipt),JSON.stringify(result,null,2)+'\n',{flag:'wx'})
   process.stdout.write(JSON.stringify({status:result.status,checks:checks.length,target:sha})+'\n')
  }finally{await context.fiber.dispose();restoreSpawn();await rm(scratch,{recursive:true,force:true})}

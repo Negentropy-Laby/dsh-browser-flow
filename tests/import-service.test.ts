@@ -11,7 +11,7 @@ import { graphRuntime,graphBinary } from './helpers/graph-process.ts'
 import { resolveConfig } from '../src/config.ts'
 import { people,scope,workbook,facts } from './import-fixture.ts'
 
-const json=(body:object)=>new Request('http://localhost/api/browser-flow/authorize',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:4,...body})})
+const json=(body:object)=>new Request('http://localhost/api/browser-flow/files',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:5,...body})})
 async function setup(t:import('node:test').TestContext){
   const root=await mkdtemp(join(tmpdir(),'bf-service-'));const path=join(root,'private-input.xlsx');await writeFile(path,workbook())
   const agent={id:'session-1'};const agents=new Map([[agent.id,agent]])
@@ -22,11 +22,11 @@ async function setup(t:import('node:test').TestContext){
   const page={lease:'guest',partition:'part',documentToken:'doc',url:'https://fuwu.rsj.beijing.gov.cn/zhrs/yltc/company/information-third-new/imp'}
   service.state.registerConnection({connectionGeneration:1,sessionId:agent.id,panel:{instanceId:'panel',pages:[page]}})
   await bindTestTask(service,agent.id,['https://fuwu.rsj.beijing.gov.cn'],'bjrsj')
-  const binding={instanceId:'panel',connectionGeneration:1,sessionId:agent.id,...page}
-  const authorized=await(await service.handleAuthorize(json(binding))).json();assert.equal(authorized.ok,true)
+  const binding={instanceId:'panel',connectionGeneration:1,sessionId:agent.id}
   const caller=expectOk(service.resolveCaller({agent}))
-  const auth=async (body:object)=>(await service.handleAuthorize(json({...binding,...body}))).json()
-  const prepared=await auth({fileOperation:'prepare',path,scope});assert.equal(prepared.ok,true,JSON.stringify(prepared))
+  const fileInput=async(body:object)=>(await service.handleFiles(json({...binding,...body}))).json()
+  const taskInput=async(body:object)=>(await service.handleTask(json({...binding,...body}))).json()
+  const prepared=await fileInput({fileOperation:'prepare',path,scope});assert.equal(prepared.ok,true,JSON.stringify(prepared))
   const fileGrantId=prepared.value.fileGrantId
   const evidence=(extra={})=>({unitBodies:[JSON.stringify({map:{data:[{unitDTO:{unitId:scope.unitId,socialCreditCode:scope.legalIdentity}}]}})],unitPending:0,coverage:true,closed:false,expired:false,cleanupFailed:false,fileGrantId:null,facts:{requestCount:0,pending:0,interference:false},...extra})
   async function pageCall(name:string,args:Record<string,unknown>,payload:Record<string,unknown>,beforeGood?:(command:import('../src/state.ts').InFlightRecord['command'],receipt:Record<string,unknown>)=>unknown){
@@ -43,18 +43,18 @@ async function setup(t:import('node:test').TestContext){
       return {result:await promise,command}
     }finally{service.state.run=original}
   }
-  return {root,path,service,agent,agents,caller,binding,auth,prepared,fileGrantId,evidence,pageCall}
+  return {root,path,service,agent,agents,caller,binding,fileInput,taskInput,prepared,fileGrantId,evidence,pageCall}
 }
 
 describe('scoped file import through six tools and the existing routes',()=>{
-  it('keeps file authorization separate from page authorization and rejects v1 polling',async t=>{
+  it('requires explicit file confirmation independently of automatic page binding and rejects v1 polling',async t=>{
     const env=await setup(t)
     const old=await env.service.handlePoll(json({...env.binding,pages:[],protocolVersion:1}));assert.equal(old.status,400)
     const blocked=await env.service.act(env.caller,{action:'set_file',fileGrantId:env.fileGrantId,documentToken:'doc',elementRef:'el'},new AbortController().signal)
     assert.equal(blocked.ok,false)
     assert.equal(expectOk(env.service.state.takeCommands('panel',1,env.service.config)).commands.length,0)
-    assert.equal((await env.auth({fileOperation:'confirm',fileGrantId:'forged'})).ok,false)
-    assert.equal((await env.auth({fileOperation:'confirm',fileGrantId:env.fileGrantId})).ok,true)
+    assert.equal((await env.fileInput({fileOperation:'confirm',fileGrantId:'forged'})).ok,false)
+    assert.equal((await env.fileInput({fileOperation:'confirm',fileGrantId:env.fileGrantId})).ok,true)
   })
   it('retains the current command after a foreign receipt and never exposes private facts to the model',async t=>{
     const env=await setup(t)
@@ -67,7 +67,7 @@ describe('scoped file import through six tools and the existing routes',()=>{
   })
   it('delivers one frozen file and confirms only its own complete result',async t=>{
     const env=await setup(t)
-    await env.auth({fileOperation:'confirm',fileGrantId:env.fileGrantId})
+    await env.fileInput({fileOperation:'confirm',fileGrantId:env.fileGrantId})
     await env.pageCall('browser_observe',{view:'bjrsj_import'},{documentToken:'doc',privateImport:env.evidence()})
     const selected=await env.pageCall('browser_act',{action:'set_file',fileGrantId:env.fileGrantId,documentToken:'doc',elementRef:'el'},{action:'set_file',dispatched:true,fileGrantId:env.fileGrantId})
     assert.equal(expectRecord(selected.command.op.file).sha256,env.prepared.value.sha256)
@@ -86,13 +86,13 @@ describe('scoped file import through six tools and the existing routes',()=>{
     assert.ok(expectList(assets.anchors).some(e=>expectRecord(e).relation==='proves'))
     assert.equal((await parse('coverage')).verified,1)
     assert.ok(!JSON.stringify(assets).includes(env.path))
-    const released=env.service.release(env.caller);assert.equal(expectOk(released).pageRetained,true)
-    assert.equal((await env.service.observe(env.caller,new AbortController().signal,'bjrsj_import')).ok,false)
+    const released=env.service.release(env.caller);assert.equal(released.value.pageRetained,true)
+    assert.equal(env.service.leaseOf(env.caller).ok,false,'release does not bind a page again')
     assert.equal(env.service.importFiles.entries.size,0)
   })
   it('separates business confirmation from failed cleanup',async t=>{
     const env=await setup(t)
-    await env.auth({fileOperation:'confirm',fileGrantId:env.fileGrantId})
+    await env.fileInput({fileOperation:'confirm',fileGrantId:env.fileGrantId})
     await env.pageCall('browser_observe',{view:'bjrsj_import'},{documentToken:'doc',privateImport:env.evidence()})
     await env.pageCall('browser_act',{action:'set_file',fileGrantId:env.fileGrantId,documentToken:'doc',elementRef:'el'},{action:'set_file',dispatched:true,fileGrantId:env.fileGrantId})
     const observed=await env.pageCall('browser_observe',{view:'bjrsj_import'},{documentToken:'doc',privateImport:env.evidence({fileGrantId:env.fileGrantId,closed:true,cleanupFailed:true,facts:facts()})})
@@ -102,7 +102,7 @@ describe('scoped file import through six tools and the existing routes',()=>{
   })
   it('cannot qualify while another unit identity response is pending',async t=>{
     const env=await setup(t)
-    await env.auth({fileOperation:'confirm',fileGrantId:env.fileGrantId})
+    await env.fileInput({fileOperation:'confirm',fileGrantId:env.fileGrantId})
     await env.pageCall('browser_observe',{view:'bjrsj_import'},{documentToken:'doc',privateImport:env.evidence()})
     await env.pageCall('browser_act',{action:'set_file',fileGrantId:env.fileGrantId,documentToken:'doc',elementRef:'el'},{action:'set_file',dispatched:true,fileGrantId:env.fileGrantId})
     const observed=await env.pageCall('browser_observe',{view:'bjrsj_import'},{documentToken:'doc',privateImport:env.evidence({fileGrantId:env.fileGrantId,unitPending:1,closed:true,facts:facts()})})
@@ -126,7 +126,7 @@ describe('scoped file import through six tools and the existing routes',()=>{
   })
   it('records the safe model-facing import transcript',async t=>{
     const env=await setup(t)
-    await env.auth({fileOperation:'confirm',fileGrantId:env.fileGrantId})
+    await env.fileInput({fileOperation:'confirm',fileGrantId:env.fileGrantId})
     const trace:unknown[]=[]
     async function call(name:string,args:Record<string,unknown>,payload:Record<string,unknown>){const {result}=await env.pageCall(name,args,payload);trace.push({tool:name,args,result})}
     await call('browser_observe',{view:'bjrsj_import'},{documentToken:'doc',privateImport:env.evidence()})
@@ -152,9 +152,9 @@ describe('scoped file import through six tools and the existing routes',()=>{
     const env=await setup(t),access=env.service.tasks.current(env.agent.id)
     const result=await present(env.service.tools.get('browser_act')).execute({action:'await_user',wait:{kind:'file_confirmation',reason:'The user must confirm this file',resumeCondition:'Confirm the current prepared snapshot'}},{agent:env.agent,signal:new AbortController().signal})
     assert.equal(result.ok,true)
-    const resume=()=>env.auth({taskOperation:'resume',lease:undefined,partition:undefined,documentToken:undefined,waitId:expectRecord(expectRecord(result.value).wait).id,task:present(access).scope})
+    const resume=()=>env.taskInput({taskOperation:'resume',waitId:expectRecord(expectRecord(result.value).wait).id,task:present(access).scope})
     assert.equal((await resume()).error.code,'awaiting_user')
-    assert.equal((await env.auth({fileOperation:'confirm',fileGrantId:env.fileGrantId})).ok,true)
+    assert.equal((await env.fileInput({fileOperation:'confirm',fileGrantId:env.fileGrantId})).ok,true)
     assert.equal((await resume()).ok,true)
     assert.equal(expectRecord(expectOk((await env.service.observe(env.caller,new AbortController().signal,'task')))).businessVerdict,'unverified')
   })
@@ -166,6 +166,6 @@ describe('scoped file import through six tools and the existing routes',()=>{
     const mismatch=await env.pageCall('browser_observe',{view:'bjrsj_import'},{documentToken:'doc',privateImport:bad})
     assert.equal(expectRecord(expectRecord(expectOk(mismatch.result)).import).identity,'mismatch')
     env.agents.set(env.agent.id,{id:env.agent.id})
-    assert.equal((await env.auth({fileOperation:'confirm',fileGrantId:env.fileGrantId})).ok,false)
+    assert.equal((await env.fileInput({fileOperation:'confirm',fileGrantId:env.fileGrantId})).ok,false)
   })
 })

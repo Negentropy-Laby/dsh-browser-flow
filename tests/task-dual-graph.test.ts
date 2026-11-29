@@ -149,7 +149,7 @@ it('rejects forged groups, omitted anchors and foreign runs in the kernel output
 })
 
 it('does not dispatch when a context relation fails after the intent was recorded',async t=>{
- const env=await ready(t);await env.authorize('a')
+ const env=await ready(t);await env.bind('a')
  let dispatched=0;const run=env.service.state.run
  env.service.state.run=(...args)=>{dispatched++;return run(...args)}
  env.store.relate=async()=>{throw new TaskError('task_storage_failed','synthetic context append failure')}
@@ -184,4 +184,83 @@ it('assembles large Chinese dual-view and resource details with character contin
  assert.equal(expectList((await read(resource)).snapshots).length,100)
  const exploration=await read('graph:exploration')
  assert.ok(expectList(exploration.nodes).some(n=>expectRecord(expectRecord(n).data).goal==='中文😀'.repeat(300)))
+})
+
+it('blocks writes when the binding retires between the page acknowledgement and publication',async t=>{
+ const env=await ready(t)
+ await env.bind('a')
+ env.service.state.run=async lease=>{
+   env.service.state.revoke({controlLeaseId:lease.id},'runtime disconnected after acknowledgement')
+   return {ok:true,value:{dispatched:true}}
+ }
+ const result=await env.tool('a','browser_act',{action:'click',documentToken:'doc-a',elementRef:'el-0'})
+ assert.equal(expectFailure(result).code,'unknown_outcome')
+ const data=env.store.openTask(env.access)
+ assert.equal(data.events.at(-1)?.data.outcome,'unknown_outcome')
+ assert.equal(data.blocked,true)
+})
+
+it('keeps a live route stable, then transfers the guest after its heartbeat lapses',async t=>{
+ const env=await ready(t)
+ let clock=1000
+ env.service.now=()=>clock
+ const page=env.page('a')
+ const register=(instanceId:string,pages:typeof page[])=>env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId,pages}})
+ await register('panel-a',[page])
+ const first=expectOk(env.bind('a')).id
+ await register('second',[page])
+ assert.equal(expectOk(env.bind('a')).id,first)
+ clock+=4000
+ await register('second',[page])
+ const second=expectOk(env.bind('a'))
+ assert.notEqual(second.id,first)
+ assert.equal(second.connectionInstanceId,'second')
+ const different={...page,lease:'other'}
+ await register('third',[different,{...page,partition:'conflict'}])
+ assert.equal(expectOk(env.bind('a','other')).lease,'other')
+ assert.equal(expectFailure(env.bind('a',page.lease)).code,'page_ambiguous')
+})
+
+it('does not reacquire an invalidated document from an older inventory',async t=>{
+ const env=await ready(t)
+ await env.bind('a')
+ const page=env.page('a')
+ env.service.state.reportInvalidation('panel-a',1,page.lease,'same_origin_navigation','next')
+ await env.hello('a')
+ assert.equal(env.bind('a').ok,false)
+ await env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'panel-a',pages:[{...page,documentToken:'next'}]}})
+ assert.equal(expectOk(env.bind('a')).documentToken,'next')
+})
+
+it('suspends delivery during an empty Agent registry and restores only the same owner',async t=>{
+ const env=await ready(t)
+ const held=expectOk(env.bind('a')),owner=present(env.agents.get('session-a'))
+ const poll=()=>env.post('poll',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',pages:[env.page('a')]})
+ env.agents.delete('session-a')
+ const gap=expectRecord((await poll()).body.value)
+ assert.deepEqual(gap.commands,[])
+ assert.equal(gap.binding,null)
+ assert.equal(held.state,'active')
+ env.agents.set('session-a',owner)
+ assert.equal(expectRecord((await poll()).body.value.binding).controlLeaseId,held.id)
+ env.agents.set('session-a',{...owner})
+ assert.equal((await poll()).body.value.binding,null)
+ assert.equal(held.state,'revoked')
+})
+
+it('observes the restored tab when Desktop gives it a new guest and connection identity',async t=>{
+ const env=await ready(t)
+ let clock=1000
+ env.service.now=()=>clock
+ const page={...env.page('a'),tabId:'same-tab'}
+ await env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'panel-a',pages:[page]}})
+ const old=expectOk(env.bind('a'))
+ clock+=4000
+ const restored={...page,lease:'new-guest',partition:'new-partition',documentToken:'new-document'}
+ await env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'new-window',pages:[restored]}})
+ const selected=expectOk(env.bind('a'))
+ assert.equal(selected.lease,restored.lease)
+ assert.equal(old.state,'revoked')
+ const tabs=await env.tool('a','browser_tabs')
+ assert.deepEqual(expectList(expectRecord(expectOk(tabs)).pages).map(p=>expectRecord(p).pageId),[restored.lease])
 })

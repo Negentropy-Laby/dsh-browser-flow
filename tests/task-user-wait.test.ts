@@ -7,7 +7,7 @@ import { taskHost } from './helpers/task-host.ts'
 import { TaskStore } from '../src/task-store.ts'
 
 const request={action:'await_user',wait:{kind:'other_user_input',reason:'A synthetic user decision is missing',resumeCondition:'The user supplies a new decision'}}
-const resume=(env:Awaited<ReturnType<typeof taskHost>>,task:unknown,waitId:string,userInput?:string)=>env.post('authorize',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',taskOperation:'resume',task,waitId,...(userInput===undefined?{}:{userInput})})
+const resume=(env:Awaited<ReturnType<typeof taskHost>>,task:unknown,waitId:string,userInput?:string)=>env.post('task',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',taskOperation:'resume',task,waitId,...(userInput===undefined?{}:{userInput})})
 it('records a durable Agent wait without page control or a guest command and deduplicates it',async t=>{
   const env=await taskHost(t);await env.task('a')
   const result=await env.tool('a','browser_act',request)
@@ -23,29 +23,24 @@ it('records a durable Agent wait without page control or a guest command and ded
   assert.equal(expectFailure(refused).code,'awaiting_user')
   const view=await env.tool('a','browser_observe',{view:'task'})
   assert.equal(expectRecord(expectRecord(expectRecord(expectOk(view)).active_context).waiting).id,expectRecord(expectRecord(result.value).wait).id)
-  assert.equal(expectFailure((await env.tool('a','browser_release'))).code,'not_authorized')
+  assert.equal(expectRecord(expectOk(await env.tool('a','browser_release'))).pageRetained,true)
 })
-it('requires actual new user input and never turns resume into page authorization or business success',async t=>{
+it('requires actual new user input and never turns resume into page binding or business success',async t=>{
   const env=await taskHost(t),task=(await env.task('a')).body.value.task
   const wait=expectRecord(expectOk((await env.tool('a','browser_act',request)))).wait
   assert.equal((await resume(env,task,expectString(expectRecord(wait).id))).body.error.code,'awaiting_user')
   assert.equal((await resume(env,task,'wait-foreign','Provided')).body.error.code,'task_not_bound')
   assert.equal((await resume(env,task,expectString(expectRecord(wait).id),'User selected a safe read-only scope')).status,200)
-  assert.equal(expectFailure((await env.tool('a','browser_observe'))).code,'not_authorized')
+  assert.equal(env.service.state.leaseCount(),0,'resume does not dispatch or bind a page')
   assert.equal(expectRecord(expectOk((await env.tool('a','browser_observe',{view:'task'})))).businessVerdict,'unverified')
   assert.equal((await resume(env,task,expectString(expectRecord(wait).id),'Late repeat')).body.error.code,'task_not_bound')
 })
-it('does not accept an old page grant or typed acknowledgement instead of a fresh authorization',async t=>{
-  const env=await taskHost(t),task=(await env.task('a')).body.value.task
-  await env.authorize('a',task)
-  const wait=expectRecord(expectOk((await env.tool('a','browser_act',{...request,wait:{...request.wait,kind:'page_authorization'}})))).wait
-  assert.equal((await resume(env,task,expectString(expectRecord(wait).id),'I confirm')).body.error.code,'awaiting_user')
-  assert.equal((await env.authorize('a',task)).status,200)
-  await env.post('revoke',{sessionId:'session-a'})
-  assert.equal((await resume(env,task,expectString(expectRecord(wait).id))).body.error.code,'awaiting_user')
-  assert.equal((await env.authorize('a',task)).status,200)
-  assert.equal((await resume(env,task,expectString(expectRecord(wait).id))).status,200)
-  assert.equal(expectRecord(expectOk((await env.tool('a','browser_observe',{view:'task'})))).state,'active')
+it('rejects model requests for browser or page authorization instead of asking the user for redundant approval',async t=>{
+  const env=await taskHost(t);await env.task('a')
+  const result=await env.tool('a','browser_act',{...request,wait:{...request.wait,kind:'page_authorization'}})
+  assert.equal(expectFailure(result).code,'invalid_request')
+  assert.equal(env.service.tasks.openTask(present(env.service.tasks.current('session-a'))).waiting,undefined)
+  assert.equal(env.bind('a').ok,true,'a current page binds under the enabled plugin without a permission gesture')
 })
 it('recovers an outstanding wait without resolving it and rejects late input after a new revision',async t=>{
   const env=await taskHost(t);await env.task('a')
@@ -84,7 +79,7 @@ it('does not register waits during pending writes, after unknown writes or when 
   await store.receipt(present(access),attempt,'unknown_outcome')
   assert.equal(expectFailure((await env.tool('a','browser_act',request))).code,'task_write_blocked')
   await env.task('b')
-  await env.authorize('b')
+  await env.bind('b')
   const other=store.current('session-b'),path=join(store.openTask(present(other)).dir,'basic_law_index/events.jsonl')
   await rename(path,path+'.preserved');await mkdir(path)
   assert.equal(expectFailure((await env.tool('b','browser_act',request))).code,'task_storage_failed')

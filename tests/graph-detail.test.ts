@@ -147,7 +147,7 @@ it('rejects corrupt fragments and unowned complete JSON before returning detail'
  for(const mode of ['offset','total','empty','duplicate','base64','utf8','json','foreign','limit','binding'] as const){
   const stdin=new PassThrough(),stdout=new PassThrough();let end!:()=>void;const done=new Promise<void>(resolve=>{end=resolve});let chunks=0
   const decoder=new Frames(config.graphMaxFrameBytes,raw=>{
-   const q=expectRecord(raw);let value:unknown=q.op==='hello'?{kernelVersion:'5',rulesVersion:'structural-v1'}:view
+   const q=expectRecord(raw);let value:unknown=q.op==='hello'?{kernelVersion:'6',rulesVersion:'structural-v1'}:view
    if(q.op==='detail'){
     chunks++;const offset=Number(q.offsetBytes??0),data=mode==='utf8'?Buffer.from([255]):mode==='json'?Buffer.from('{broken'):mode==='foreign'?Buffer.from('{"nodes":[],"edges":[],"digests":[]}'):serialized
     const count=chunks===1&&['total','duplicate'].includes(mode)?10:data.length-offset
@@ -166,13 +166,13 @@ it('rejects corrupt fragments and unowned complete JSON before returning detail'
  }
 })
 it('overlays current page validity from Host control and reevaluates it after withdrawal',async t=>{
- const env=await taskHost(t);await env.task('a');await env.authorize('a')
+ const env=await taskHost(t);await env.task('a');await env.bind('a')
  const store=env.service.tasks,access=present(store.current('session-a'))
  await store.asset(access,'page',{documentToken:'old-document'})
  await store.asset(access,'page',{documentToken:env.page('a').documentToken})
  await store.asset(access,'file',{})
  const view=await store.view(access,50000),assets=expectList(expectRecord(view.technical_law_index).assets).map(expectRecord)
- assert.equal(assets[0].validity,'historical');assert.equal(assets[1].validity,'current_authorized_document');assert.equal(assets[2].documentToken,undefined);assert.equal(assets[2].validity,undefined)
+ assert.equal(assets[0].validity,'historical');assert.equal(assets[1].validity,'current_bound_document');assert.equal(assets[2].documentToken,undefined);assert.equal(assets[2].validity,undefined)
  assert.deepEqual(assets,expectRecord(view.active_context).recentAssets)
  await env.tool('a','browser_release')
  const after=await store.view(access,50000)

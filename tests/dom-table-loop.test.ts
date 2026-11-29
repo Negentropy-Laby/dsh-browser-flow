@@ -1,4 +1,4 @@
-import { resolveDependency, entryOf, host, call, pump } from './helpers/dom-host.ts'
+import { resolveTestDependency, entryOf, host, call, pump } from './helpers/dom-host.ts'
 import {fixtureProgram} from './helpers/fixture-program.ts'
 import {expectRecord,present,expectSized,expectList,expectString} from './helpers/assertions.ts'
 import {hostPort} from './helpers/ports.ts'
@@ -32,9 +32,8 @@ import { resolveConfig } from '../src/config.ts'
 import { identityProgram, waitProgram } from '../src/pagecode.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const checkout = process.env.DSH_CHECKOUT ?? join(root, '..', 'deepseek-harness')
 
-const jsdomEntry = resolveDependency(checkout, 'jsdom')
+const jsdomEntry = resolveTestDependency('jsdom')
 
 /** Build the wait program for one operation. */
 function waitProgramOf(op:import('../src/page/types.ts').PageWaitInput) {
@@ -88,7 +87,7 @@ describe('six-tool DOM table closed loop', { skip: jsdomEntry === undefined ? 'j
       const service = new BrowserFlowService(hostPort(fake.ctx), resolveConfig({}))
       service.start()
 
-      // The panel announces the page it can see and gets authorization.
+      // The runtime announces the page; discovery alone does not bind it.
       const identity = new window.Function(`return (${identityProgram()})`)()
       assert.equal(identity.ok, true, 'the identity program must run in the page')
       const pages = [{
@@ -96,17 +95,11 @@ describe('six-tool DOM table closed loop', { skip: jsdomEntry === undefined ? 'j
         url: identity.value.url, documentToken: identity.value.documentToken, tabId: 'tab-1',
       }]
       const hello = await call(present(fake.routes.get('POST /api/browser-flow/hello')), {
-        kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: agent.id,
+        kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: agent.id,
         panel: { instanceId: 'panel-1', pages },
       })
       assert.equal(hello.status, 200)
       await bindTestTask(service,agent.id,[new URL(pages[0].url).origin])
-      const authorized = await call(present(fake.routes.get('POST /api/browser-flow/authorize')), {
-        instanceId: 'panel-1', connectionGeneration: 1, sessionId: agent.id,
-        lease: 'guest-1', partition: 'part-1',
-        documentToken: identity.value.documentToken, tabId: 'tab-1',
-      })
-      assert.equal(authorized.status, 200, `authorize failed: ${JSON.stringify(authorized.body)}`)
 
       /** Invoke one tool and pump the channel until it answers. */
       const invoke = async (toolName:string, args:Record<string,unknown>) => {
@@ -114,11 +107,11 @@ describe('six-tool DOM table closed loop', { skip: jsdomEntry === undefined ? 'j
       return throughPage(service,()=>present(tool).execute(args,{agent,signal:new AbortController().signal}),()=>pump({routes:fake.routes,window,pages,sessionId:agent.id}))
       }
 
-      // 1. browser_tabs lists the authorized page without leaking the token.
+      // 1. browser_tabs lists the available page without leaking the token.
       const tabs = await present(fake.tools.get('browser_tabs')).execute({}, { agent, signal: new AbortController().signal })
       assert.equal(tabs.ok, true)
       assert.equal(expectSized(expectRecord(tabs.value).pages).length, 1)
-      assert.equal(expectRecord(expectList(expectRecord(tabs.value).pages)[0]).authorized, true)
+      assert.equal(expectRecord(expectList(expectRecord(tabs.value).pages)[0]).bound, false)
 
       // 2. browser_observe reads the table and yields element references.
       const observed = await invoke('browser_observe', {})
@@ -175,10 +168,14 @@ describe('six-tool DOM table closed loop', { skip: jsdomEntry === undefined ? 'j
       window.document.getElementById('save').click()
       assert.equal(window.document.getElementById('status').textContent, 'saved:42,20')
 
-      // A tool after release is refused.
-      const afterRelease = await present(fake.tools.get('browser_observe')).execute({}, { agent, signal: new AbortController().signal })
-      assert.equal(afterRelease.ok, false)
-      assert.equal(afterRelease.error.code, 'not_authorized')
+      // Polling alone cannot restore a released binding; a fresh read may bind again.
+      await pump({ routes: fake.routes, window, pages, sessionId: agent.id })
+      const unbound = await present(fake.tools.get('browser_tabs')).execute({}, { agent, signal: new AbortController().signal })
+      assert.equal(unbound.ok, true)
+      assert.equal(expectRecord(expectList(expectRecord(unbound.value).pages)[0]).bound, false)
+      const afterRelease = await invoke('browser_observe', {})
+      assert.equal(expectRecord(afterRelease).ok, true)
+      assert.ok(expectString(expectRecord(expectRecord(afterRelease).value).text).includes('saved:42,20'))
     } finally {
       globalThis.document = saved.document
       globalThis.window = saved.window
