@@ -35,6 +35,7 @@ export type HostContext = {
             register: (route: FetchRoute) => () => void;
         };
     } | undefined;
+    on?: (event:"agent/disposed",listener:(event:{agent:LiveAgent})=>void)=>()=>void;
     inject?: ((dependencies: string[], callback: (scope: HostContext) => void) => void) | undefined;
     effect?: ((callback: () => (() => void | Promise<void>), label?: string) => void) | undefined;
     logger?: {
@@ -153,8 +154,9 @@ closing: Promise<void> | undefined;
     this.now=monotonicNow
     this.state =  createControlState({now:()=>this.now()})
     this.tasks.controlDocument=access=>{
-      const agent=this.ctx.agents?.get(access.scope.ownerSessionId),lease=agent?this.state.leaseFor(agent,this.tokenOf(agent),access.scope.ownerSessionId):undefined
-      return lease?.state==='active'&&lease.task&&sameRunScope(lease.task,access.run)?lease.documentToken:undefined
+      const sessionId=access.scope.ownerSessionId,agent=this.ctx.agents?.get(sessionId)
+      const held=agent&&this.leaseOf({agent,sessionId,agentInstanceToken:this.tokenOf(agent)})
+      return held?.ok&&held.value.task&&sameRunScope(held.value.task,access.run)?held.value.documentToken:undefined
     }
 
     this.tools = new Map()
@@ -273,6 +275,11 @@ closing: Promise<void> | undefined;
     if (lease === undefined) return failure('stale_observation', 'no current page binding; observe the page before acting or waiting')
     const page=this.state.connectionsFor(caller.sessionId).find(connection=>connection.instanceId===lease.connectionInstanceId&&connection.generation===lease.connectionGeneration)?.pages.find(page=>page.lease===lease.lease&&page.partition===lease.partition)
     if(!page||page.documentToken!==lease.documentToken)return failure('stale_observation','the page binding changed; observe the current page')
+    if(lease.task){
+      const access=this.tasks.current(caller.sessionId)
+      if(!access||!sameRunScope(access.run,lease.task))return failure('stale_observation','observe the current task page')
+      try{this.tasks.assertPage(access,page.url)}catch(error){return this.taskFailure(error)}
+    }
     return success(lease)
   }
 
@@ -289,12 +296,14 @@ closing: Promise<void> | undefined;
       this.state.retireLeasesOfReplacedAgents(caller.sessionId,caller.agent)
       const held=this.state.leaseFor(caller.agent,caller.agentInstanceToken,caller.sessionId)
       type Candidate={connection:import('./state.ts').PanelConnection;page:import('./state.ts').PanelPage}
-      const candidates=new Map<string,Candidate>()
+      const candidates=new Map<string,Candidate>(),conflicts=new Set<string>()
+      const freshAfter=this.now()-Math.min(this.config.commandBudgetMs/2,this.config.connectionIdleMs/2,3_000)
       for(const connection of this.state.connectionsFor(caller.sessionId))for(const page of connection.pages){
         const prior=candidates.get(page.lease)
-        if(prior&&prior.page.partition!==page.partition)return failure('page_ambiguous','a page identifier refers to different physical guests; refresh the Browser pages')
-        const isHeld=held?.connectionInstanceId===connection.instanceId&&held.connectionGeneration===connection.generation&&held.lease===page.lease
-        const priorHeld=held?.connectionInstanceId===prior?.connection.instanceId&&held?.connectionGeneration===prior?.connection.generation&&held?.lease===page.lease
+        if(conflicts.has(page.lease))continue
+        if(prior&&prior.page.partition!==page.partition){conflicts.add(page.lease);candidates.delete(page.lease);continue}
+        const isHeld=connection.lastSeen>=freshAfter&&held?.connectionInstanceId===connection.instanceId&&held.connectionGeneration===connection.generation&&held.lease===page.lease
+        const priorHeld=prior&&prior.connection.lastSeen>=freshAfter&&held?.connectionInstanceId===prior?.connection.instanceId&&held?.connectionGeneration===prior?.connection.generation&&held?.lease===page.lease
         if(!prior||isHeld||!priorHeld&&(connection.lastSeen>prior.connection.lastSeen||connection.lastSeen===prior.connection.lastSeen&&connection.instanceId<prior.connection.instanceId))candidates.set(page.lease,{connection,page})
       }
       const inScope=(candidate:Candidate)=>{
@@ -302,10 +311,12 @@ closing: Promise<void> | undefined;
         catch(error){if(error instanceof TaskError&&error.code==='task_scope_mismatch')return false;throw error}
       }
       let selected=pageId===undefined&&held?.task&&sameRunScope(held.task,access.run)?candidates.get(held.lease):pageId===undefined?undefined:candidates.get(pageId)
+      if(pageId!==undefined&&conflicts.has(pageId))return failure('page_ambiguous','the selected page identifier refers to different physical guests')
       if(pageId!==undefined&&!selected)return failure('page_unavailable','the requested page is not available in this Session')
       if(pageId===undefined&&selected&&!inScope(selected))selected=undefined
       if(!selected){
         const eligible=[...candidates.values()].filter(inScope)
+        if(!eligible.length&&conflicts.size)return failure('page_ambiguous','the available page identifiers refer to different physical guests')
         if(eligible.length===0)return failure('page_unavailable','no current Browser page is available within this task scope')
         if(eligible.length>1)return failure('page_ambiguous','select a pageId from browser_tabs and observe that page',{pages:eligible.map(({page})=>({pageId:page.lease,tabId:page.tabId??page.lease,url:redactUrl(page.url),title:page.title??''}))})
         selected=eligible[0]
@@ -326,7 +337,8 @@ closing: Promise<void> | undefined;
   /** Snapshot before taking commands, so the Client starts at the next unconsumed sequence. */
   panelBinding(instanceId:string,generation:number,sessionId:string) {
     const agent=this.ctx.agents?.get(sessionId),access=this.tasks.current(sessionId)
-    const binding=agent?this.state.leaseFor(agent,this.tokenOf(agent),sessionId):undefined
+    const held=agent&&this.leaseOf({agent,sessionId,agentInstanceToken:this.tokenOf(agent)})
+    const binding=held?.ok?held.value:undefined
     if(!agent||!access||!binding||!binding.task||!sameRunScope(binding.task,access.run)
       ||binding.connectionInstanceId!==instanceId||binding.connectionGeneration!==generation)return null
     const data=this.tasks.openTask(access)
@@ -688,6 +700,12 @@ closing: Promise<void> | undefined;
       this.tools.set(named.name, definition)
       this.disposers.push( ((this.ctx.tools?.register(definition)) as () => void))
     }
+    const disposed=this.ctx.on?.('agent/disposed',({agent})=>{
+      const lease=this.state.leaseFor(agent,this.tokenOf(agent),agent.id)
+      if(lease)this.state.revoke({controlLeaseId:lease.id},'the owning Agent was disposed')
+      this.fileGrants.prune()
+    })
+    if(disposed)this.disposers.push(disposed)
     this.ctx.inject?.(['connection'], scope => this.registerRoutes(scope))
     this.ctx.inject?.(['subprocess'], scope => {
       if(scope.subprocess&&!this.closed){const detach=this.graph.attach(scope.subprocess);scope.effect?.(()=>detach,'browser-flow: graph provider')}
@@ -796,7 +814,6 @@ closing: Promise<void> | undefined;
     if (!registered.ok) return Response.json(registered, { status: 409 })
     const live = this.ctx.agents?.get(sessionId)
     if(live)this.state.retireLeasesOfReplacedAgents(sessionId,live)
-    else this.state.revoke({sessionId},'the Session has no live Agent')
     const agent = live === undefined || live === null
       ? null
       : { id: sessionId, instance: instanceDigest(this.tokenOf(live)) }
@@ -806,7 +823,7 @@ closing: Promise<void> | undefined;
     // Polling mirrors an existing binding; it never restores one after release.
     // Capture sequence before takeCommands increments it for this exact batch.
     const binding=this.panelBinding(instanceId,connectionGeneration,sessionId)
-    const taken = this.state.takeCommands(instanceId, connectionGeneration, this.config)
+    const taken = binding ? this.state.takeCommands(instanceId, connectionGeneration, this.config) : success({commands:[],dropped:[]})
     if (!taken.ok) return Response.json(taken, { status: 409 })
     return Response.json(success({ task:summary,
       definitions:listDefinitions(this.tasks.root).map(item=>({id:item.definition.id,workflows:item.definition.workflows.map(row=>({id:row.id,description:row.description}))})),
@@ -888,9 +905,11 @@ closing: Promise<void> | undefined;
         // Old journals can retain this wait kind. A current automatic binding
         // satisfies the historical input without recreating a page approval UI.
         const agent=this.ctx.agents?.get(sessionId)
-        if(agent&&this.tasks.openTask(access).waiting?.kind==='page_authorization'){
+        if(this.tasks.openTask(access).waiting?.kind==='page_authorization'){
+          if(!agent)return Response.json(failure('no_live_agent','this Session has no live Agent'),{status:409})
           const binding=this.ensureBinding({agent,sessionId,agentInstanceToken:this.tokenOf(agent)})
-          if(binding.ok)await this.tasks.noteWaitInput(access,'page_authorization',this.leaseStamp(binding.value))
+          if(!binding.ok)return Response.json(binding,{status:409})
+          await this.tasks.noteWaitInput(access,'page_authorization',this.leaseStamp(binding.value))
         }
         await this.tasks.resumeWait(access,body.waitId,body.userInput,(kind,inputRef)=>{
           const live=this.ctx.agents?.get(sessionId)
@@ -986,7 +1005,7 @@ closing: Promise<void> | undefined;
     const listed = this.state.listPages(instanceId, generation)
     const agent = this.ctx.agents?.get(sessionId)
     return Response.json(success({
-      liveAgent: agent !== undefined,
+      liveAgent: agent != null,
       ...(listed.ok ? listed.value : { pages: [] }),
     }))
   }

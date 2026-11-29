@@ -12,6 +12,7 @@ export type PanelConnection = {
     sessionId: string;
     pages: PanelPage[];
     lastSeen: number;
+    retiredDocuments?: Map<string, string>;
 };
 export type CommandEntry = {
     id: string;
@@ -49,6 +50,7 @@ export type ControlLease = {
     lease: string;
     partition: string;
     documentToken: string;
+    origin?: string;
     tabId: string;
     epoch: number;
     state: "active" | "revoked";

@@ -199,3 +199,35 @@ it('blocks writes when the binding retires between the page acknowledgement and 
  assert.equal(data.events.at(-1)?.data.outcome,'unknown_outcome')
  assert.equal(data.blocked,true)
 })
+
+it('keeps a live route stable, then transfers the guest after its heartbeat lapses',async t=>{
+ const env=await ready(t)
+ let clock=1000
+ env.service.now=()=>clock
+ const page=env.page('a')
+ const register=(instanceId:string,pages:typeof page[])=>env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId,pages}})
+ await register('panel-a',[page])
+ const first=expectOk(env.bind('a')).id
+ await register('second',[page])
+ assert.equal(expectOk(env.bind('a')).id,first)
+ clock+=4000
+ await register('second',[page])
+ const second=expectOk(env.bind('a'))
+ assert.notEqual(second.id,first)
+ assert.equal(second.connectionInstanceId,'second')
+ const different={...page,lease:'other'}
+ await register('third',[different,{...page,partition:'conflict'}])
+ assert.equal(expectOk(env.bind('a','other')).lease,'other')
+ assert.equal(expectFailure(env.bind('a',page.lease)).code,'page_ambiguous')
+})
+
+it('does not reacquire an invalidated document from an older inventory',async t=>{
+ const env=await ready(t)
+ await env.bind('a')
+ const page=env.page('a')
+ env.service.state.reportInvalidation('panel-a',1,page.lease,'same_origin_navigation','next')
+ await env.hello('a')
+ assert.equal(env.bind('a').ok,false)
+ await env.post('hello',{kind:'hello',connectionGeneration:1,sessionId:'session-a',panel:{instanceId:'panel-a',pages:[{...page,documentToken:'next'}]}})
+ assert.equal(expectOk(env.bind('a')).documentToken,'next')
+})

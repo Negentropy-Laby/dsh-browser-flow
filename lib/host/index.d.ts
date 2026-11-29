@@ -33,6 +33,9 @@ export type HostContext = {
             register: (route: FetchRoute) => () => void;
         };
     } | undefined;
+    on?: (event: "agent/disposed", listener: (event: {
+        agent: LiveAgent;
+    }) => void) => () => void;
     inject?: ((dependencies: string[], callback: (scope: HostContext) => void) => void) | undefined;
     effect?: ((callback: () => (() => void | Promise<void>), label?: string) => void) | undefined;
     logger?: {

@@ -12,6 +12,7 @@ export type PanelConnection = {
     sessionId: string;
     pages: PanelPage[];
     lastSeen: number;
+    retiredDocuments?:Map<string,string>;
 };
 export type CommandEntry = {
     id: string;
@@ -46,6 +47,7 @@ export type ControlLease = {
     lease: string;
     partition: string;
     documentToken: string;
+    origin?:string;
     tabId: string;
     epoch: number;
     state: "active" | "revoked";
@@ -58,6 +60,10 @@ export type ControlLease = {
     importKind?: import('./import-rules.ts').BatchKind;
     evidenceRoot?: string;
 };
+
+function pageOrigin(url:string):string|undefined {
+  try{return new URL(url).origin}catch{return undefined}
+}
 
 /**
  * Host-side control state: identity, binding, leases, sequencing and deadlines.
@@ -173,16 +179,23 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       }
       existing.lastSeen = now()
       existing.sessionId = hello.sessionId
-      existing.pages = hello.panel.pages
+      existing.pages=hello.panel.pages.filter(page=>existing.retiredDocuments?.get(page.lease)!==page.documentToken)
+      for(const lease of existing.retiredDocuments?.keys()??[]){
+        if(!hello.panel.pages.some(page=>page.lease===lease)||existing.pages.some(page=>page.lease===lease))existing.retiredDocuments?.delete(lease)
+      }
       // Inventory changes retire old physical targets without creating a new
       // binding. A later page read may select the current target automatically.
       for (const binding of leases.values()) {
         if (binding.state !== 'active' || binding.connectionInstanceId !== instanceId
           || binding.connectionGeneration !== existing.generation) continue
         const page = existing.pages.find(candidate => candidate.lease === binding.lease)
+        if (!page&&existing.retiredDocuments?.has(binding.lease))continue
         if (!page) applyInvalidation(binding, 'page_destroyed')
         else if (page.partition !== binding.partition) applyInvalidation(binding, 'page_replaced')
-        else if (page.documentToken !== binding.documentToken) applyInvalidation(binding, 'document_replaced', page.documentToken)
+        else {
+          if(!binding.origin||binding.origin!==pageOrigin(page.url))applyInvalidation(binding,'cross_origin_navigation')
+          else if(page.documentToken!==binding.documentToken)applyInvalidation(binding,'document_replaced',page.documentToken)
+        }
       }
       return success({ generation: existing.generation })
     }
@@ -279,7 +292,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
     if (closed) return failure('connection_stale', 'the browser control service was unloaded')
     const connection = connections.get(input.connectionInstanceId)
     if (connection === undefined || connection.generation !== input.connectionGeneration) {
-      return failure('connection_stale', 'the panel connection is not the current generation; reopen the panel')
+      return failure('connection_stale', 'the panel connection is not the current generation; observe again after the runtime reconnects')
     }
     if (connection.sessionId !== input.sessionId) {
       return failure('connection_stale', 'the panel connection belongs to another Session')
@@ -332,6 +345,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       lease: input.lease,
       partition: input.partition,
       documentToken: input.documentToken,
+      origin:pageOrigin(page.url),
       tabId: input.tabId ?? input.lease,
       epoch: 0,
       state: 'active',
@@ -419,7 +433,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
     const connection = connections.get(instanceId)
     if (connection === undefined) return failure('page_unavailable', 'the plugin panel is not connected')
     if (connection.generation !== generation) {
-      return failure('connection_stale', 'the panel connection was replaced; reopen the panel')
+      return failure('connection_stale', 'the panel connection was replaced; observe again after the runtime reconnects')
     }
     return success({
       pages: connection.pages.map(page => {
@@ -509,6 +523,12 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       return failure('connection_stale', 'the panel connection is not the current generation')
     }
     if (!INVALIDATION_EVENTS.includes(event)) return failure('invalid_request', `unknown invalidation event ${event}`)
+    const previous=connection.pages.find(page=>page.lease===guestLease)
+    if(previous&&(event==='page_destroyed'||event==='page_replaced'||event==='cross_origin_navigation'||(documentToken!==previous.documentToken&&event!=='revoked'))){
+      connection.retiredDocuments??=new Map()
+      connection.retiredDocuments.set(guestLease,previous.documentToken)
+      connection.pages=connection.pages.filter(page=>page.lease!==guestLease)
+    }
     const affected = []
     for (const candidate of leases.values()) {
       if (candidate.connectionInstanceId !== instanceId || candidate.lease !== guestLease) continue
