@@ -144,7 +144,10 @@ Trusted adapters add explicit restrictions and evidence-based predicates.
 Generic tasks do not inherit a site's endpoints or success validator. File
 selection and confirmation remain explicit task input, separate from capability
 activation. File tools accept an opaque, user-confirmed grant rather than a disk
-path. A permitted selection is one attempt; uncertainty never triggers a retry.
+path. Browser Flow dispatches each confirmed selection once. If the connection
+closes before the server responds, the browser can resend the HTTP upload.
+Sites that need a single stored result should recognize a repeated upload by
+an operation ID and return the receipt already recorded for it.
 
 ## Privacy
 
@@ -196,10 +199,10 @@ dependencies. Harness integration tests report skips when their optional artifac
 are unavailable. Automated checks
 and synthetic fixtures do not establish logged-in website or business acceptance.
 
-See the repository's [qualification records](https://github.com/Negentropy-Laby/dsh-browser-flow/tree/master/docs/qualification)
-for historical candidate-bound results; they do not qualify protocol v5. The [bounded evidence qualification](https://github.com/Negentropy-Laby/dsh-browser-flow/blob/b55dd017c2ef7217606688d2c15078e17eb29ecc/docs/qualification/bounded-evidence.md)
-retains the preceding repair results. Website and business acceptance remain
-separate.
+[PR #6](https://github.com/Negentropy-Laby/dsh-browser-flow/pull/6) records the
+protocol v5 candidate's Windows Desktop, Host and read-only workbench checks.
+Earlier results are available in the [qualification records](https://github.com/Negentropy-Laby/dsh-browser-flow/tree/master/docs/qualification)
+and the [bounded evidence qualification](https://github.com/Negentropy-Laby/dsh-browser-flow/blob/b55dd017c2ef7217606688d2c15078e17eb29ecc/docs/qualification/bounded-evidence.md).
 
 See [testing](https://github.com/Negentropy-Laby/dsh-browser-flow/blob/master/docs/testing.md) for explicit Host artifact inputs and local-only
 receipts. The package whitelist distributes compiled code, required declarations, user
@@ -229,7 +232,9 @@ helper; installed profiles need no Go toolchain. Graph details support complete,
 projection-bound continuation; see [graph limits and failure handling](docs/graph-kernel.md).
 Source builds use Go 1.26.5 and
 `npm run build`, which emits the Host, Client and native artifacts. See the
-[upgrade guide](docs/upgrade-v5.md) before reloading. Protocol v5 retains kernel
-v5, RPC v2 and existing journal generations without migrating or replaying history.
+[upgrade guide](docs/upgrade-v5.md) before reloading. Reload the protocol v5
+Host and Client together with the packaged Go graph kernel v6. The Host and
+kernel communicate over graph RPC v2. Existing generation 1 and 2 task journals
+keep their original formats.
 
 New exploration tasks use generation 3. Use `list_goals` to link each direction to a current goal. Task views prioritize unresolved goals and recheck comparable evidence. See the [exploration contract](docs/exploration-contract.md).
