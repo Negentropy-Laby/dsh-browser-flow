@@ -520,3 +520,25 @@ test('withholding completion names the stale goal and replays the same result',a
  assert.deepEqual(replay.unverifiedGoals,result.unverifiedGoals)
  assert.equal(replay.replayed,true)
 })
+
+test('graph details reuse verified evidence and recheck originals changed during projection',async t=>{
+ const h=await setup(t,[],true)
+ const original=await h.observe(),check=await h.checked(original)
+ const store=h.store,data=store.openTask(h.access),worker=h.worker!
+ const refresh=store.refreshEvidence.bind(store)
+ let fullReads=0
+ store.refreshEvidence=async(...args)=>{fullReads++;await refresh(...args)}
+ await store.detail(h.access,'graph:exploration',0,8000)
+ assert.equal(fullReads,1)
+ const artifact=expectRecord(expectRecord(taskAsset(data,original)!.data.data).original)
+ const project=worker.detail.bind(worker)
+ worker.detail=async(...args)=>{
+   const value=await project(...args)
+   await writeFile(join(data.dir,expectString(artifact.path)),'changed')
+   return value
+ }
+ fullReads=0
+ await store.detail(h.access,'graph:exploration',0,8000)
+ assert.equal(fullReads,2)
+ assert.equal(store.checkPassed(data,check,[original]),false)
+})

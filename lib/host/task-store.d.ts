@@ -134,6 +134,8 @@ export declare class TaskStore {
     end(access: TaskAccess, state: string): Promise<TaskAccess>;
     /** @param {TaskAccess} access - user-owned task. @param {unknown} raw - explicit revised goal/scope or new run. @returns {Promise<TaskAccess>} new revision; unknown write remains blocked. */
     revise(access: TaskAccess, raw: unknown): Promise<TaskAccess>;
+    /** Recheck the originals after graph work if their files or the journal changed in flight. */
+    private projectionEvidence;
     /** @param {TaskAccess} access - capability. @param {number} budget - projection character limit. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<Record<string,unknown>>} current Host facts and optional derived graph. */
     view(access: TaskAccess, budget: number, signal?: AbortSignal | undefined): Promise<ReturnType<typeof taskView>>;
     /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} value - private original facts. @returns {Promise<string>} task-local evidence reference. */

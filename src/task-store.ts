@@ -453,19 +453,24 @@ tail: Promise<void>;
       return this.access(data)
     })
   }
+  /** Recheck the originals after graph work if their files or the journal changed in flight. */
+  private async projectionEvidence(access: TaskAccess, data: TaskData): Promise<()=>Promise<void>> {
+    let current: (()=>Promise<boolean>)|undefined
+    if(data.manifest.schemaVersion===3)await this.refreshEvidence(access,verify=>{current=verify})
+    return async()=>{if(!current||!await current())await this.refreshEvidence(access)}
+  }
   /** @param {TaskAccess} access - capability. @param {number} budget - projection character limit. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<Record<string,unknown>>} current Host facts and optional derived graph. */
   async view(access: TaskAccess,budget: number,signal: AbortSignal | undefined=undefined) : Promise<ReturnType<typeof taskView>> {
     if(!Number.isSafeInteger(budget)||budget<=0)throw new TaskError('invalid_request','task view budget must be a positive safe integer')
     const data=this.openTask(access)
     data.liveDocumentToken=this.controlDocument?.(access)
-    let evidenceCurrent:(()=>Promise<boolean>)|undefined
-    if(data.manifest.schemaVersion===3)await this.refreshEvidence(access,verify=>{evidenceCurrent=verify})
+    const verifyEvidence=await this.projectionEvidence(access,data)
     const input=graphInput(data,this.graphConfig),hash=graphHash(JSON.stringify(input))
     let derived,reason=data.readOnly?'task_read_only':data.unhealthy?'task_unhealthy':'subprocess_unavailable'
     const current=()=>{try{const now=this.openTask(access);now.liveDocumentToken=this.controlDocument?.(access);return graphHash(JSON.stringify(graphInput(now,this.graphConfig)))===hash}catch{return false}}
     try{if(this.graph&&!data.readOnly&&!data.unhealthy){derived=await this.graph.project(input,budget,current,signal);reason='ready'}}catch(error){reason=error instanceof GraphError?error.code:'graph_failed'}
     this.openTask(access);data.liveDocumentToken=this.controlDocument?.(access)
-    if(!evidenceCurrent||!await evidenceCurrent())await this.refreshEvidence(access)
+    await verifyEvidence()
     if(derived&&!current()){derived=undefined;reason='stale_projection'}
     const view=taskView(data,budget,derived,reason,this.writable,derived?graphProjectionId(hash):undefined,this.graph?.cleanup(access.scope.taskId))
     if(data.manifest.schemaVersion===3&&JSON.stringify(view).length>budget)throw new TaskError('invalid_request','increase the task view budget to include its required safety state')
@@ -910,7 +915,7 @@ tail: Promise<void>;
       if(data.unhealthy)throw new TaskError('task_unavailable','derived details require healthy task history; original details remain readable')
       if(!this.graph)throw new TaskError('task_unavailable','graph component is unavailable')
       data.liveDocumentToken=this.controlDocument?.(access)
-      if(data.manifest.schemaVersion===3)await this.refreshEvidence(access)
+      const verifyEvidence=await this.projectionEvidence(access,data)
       const input=graphInput(data,this.graphConfig),hash=graphHash(JSON.stringify(input));currentProjection=graphProjectionId(hash)
       if((offset>0&&!projectionId) || (projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','projection changed or identity is missing; restart detail at offset zero')
       const known=this.detailLengths.get(data)
@@ -925,7 +930,7 @@ tail: Promise<void>;
       if(!current())throw new TaskError('task_not_bound','projection changed during detail retrieval; restart detail at offset zero')
       this.detailLengths.set(data,{projectionId:currentProjection,ref:id,totalChars:serialized.length})
       if(offset>serialized.length)throw new TaskError('invalid_request','detail offset exceeds its total characters')
-      await this.refreshEvidence(access)
+      await verifyEvidence()
       this.openTask(access);data.liveDocumentToken=this.controlDocument?.(access)
       if(graphHash(JSON.stringify(graphInput(data,this.graphConfig)))!==hash)throw new TaskError('task_not_bound','projection changed during evidence verification; restart detail at offset zero')
     }
