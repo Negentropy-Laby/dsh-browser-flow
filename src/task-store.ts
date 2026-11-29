@@ -39,6 +39,7 @@ export type TaskData = {
     storageIssue?: string;
     checkedProofs?: Map<string, import("./task-criteria.ts").CheckedProof>;
     evidenceIssues?: string[];
+    unverifiedGoals?: string[];
     liveDocumentToken?: string;
     waiting?: import("./task-wait.ts").UserWait;
     waitInput?: {
@@ -347,6 +348,7 @@ tail: Promise<void>;
       try {await handle.writeFile(bytes);await handle.sync()}finally{await handle.close()}
       data.events.push(event)
       this.reduce(data,event)
+      if(type==='exploration'||(type==='asset'&&(payload.kind==='file'||payload.kind==='page')))this.updateGoalEvidence(data)
       return event
     }catch(error){data.unhealthy=true;data.blocked=true;throw new TaskError('task_storage_failed','task log could not be synchronized; writes are blocked, release the page and hand off')}
   }
@@ -360,7 +362,10 @@ tail: Promise<void>;
       if(event.data.outcome==='unknown_outcome')data.blocked=true
       if(data.pendingWrite===event.data.attemptId)delete data.pendingWrite
     }
-    if(event.type==='revise' && record(event.data.manifest))data.manifest=(event.data.manifest as Manifest)
+    if(event.type==='revise' && record(event.data.manifest)){
+      data.manifest=event.data.manifest as Manifest
+      delete data.unverifiedGoals
+    }
     if(event.type==='exploration'&&record(event.data.changes)&&event.data.changes.completed===true)data.state='completed'
     if(event.type==='status' && typeof event.data.state==='string')data.state=event.data.state
   }
@@ -453,6 +458,7 @@ tail: Promise<void>;
     if(!Number.isSafeInteger(budget)||budget<=0)throw new TaskError('invalid_request','task view budget must be a positive safe integer')
     const data=this.openTask(access)
     data.liveDocumentToken=this.controlDocument?.(access)
+    if(data.manifest.schemaVersion===3)await this.refreshEvidence(access)
     const input=graphInput(data,this.graphConfig),hash=graphHash(JSON.stringify(input))
     let derived,reason=data.readOnly?'task_read_only':data.unhealthy?'task_unhealthy':'subprocess_unavailable'
     const current=()=>{try{const now=this.openTask(access);now.liveDocumentToken=this.controlDocument?.(access);return graphHash(JSON.stringify(graphInput(now,this.graphConfig)))===hash}catch{return false}}
@@ -460,7 +466,9 @@ tail: Promise<void>;
     this.openTask(access);data.liveDocumentToken=this.controlDocument?.(access)
     await this.refreshEvidence(access)
     if(derived&&!current()){derived=undefined;reason='stale_projection'}
-    return taskView(data,budget,derived,reason,this.writable,derived?graphProjectionId(hash):undefined,this.graph?.cleanup(access.scope.taskId))
+    const view=taskView(data,budget,derived,reason,this.writable,derived?graphProjectionId(hash):undefined,this.graph?.cleanup(access.scope.taskId))
+    if(data.manifest.schemaVersion===3&&JSON.stringify(view).length>budget)throw new TaskError('invalid_request','increase the task view budget to include its required safety state')
+    return view
   }
   /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} value - private original facts. @returns {Promise<string>} task-local evidence reference. */
   async proof(access: TaskAccess,value: Record<string, unknown>) : Promise<string> {
@@ -537,7 +545,11 @@ tail: Promise<void>;
           if(!Array.isArray(value.files)||value.files.length>(value.kind==='structured_check'?EXPLORATION_LIMITS.sources:2))throw new Error('task-evidence-files')
           for(const item of value.files){if(!validArtifact(item)||!item.path.startsWith('evidence/'+access.run.runId+'/')||files.has(item.role))throw new Error('task-evidence-file');files.set(item.role,await read(item,used))}
         }
-        checked.set(row.id,{value,files})
+        const proof:import('./task-criteria.ts').CheckedProof={value,files}
+        if(data.manifest.schemaVersion===3&&value.kind==='structured_check'){
+          proof.freshness=await this.currentAssertion(data,proof,ref=>read(ref,used))
+        }
+        checked.set(row.id,proof)
       }catch(error){void error;issues.add(row.id)}
     }
     const changed=new Set<string>()
@@ -555,6 +567,14 @@ tail: Promise<void>;
       throw new TaskError('task_busy','task history changed during evidence verification; read the current task again')
     }
     data.checkedProofs=checked;data.evidenceIssues=[...issues]
+    this.updateGoalEvidence(data)
+  }
+  private updateGoalEvidence(data:TaskData){
+    if(data.manifest.schemaVersion===3){
+      const state=explorationState(data)
+      data.unverifiedGoals=[...state.nodes.values()].filter(n=>n.kind==='goal'&&n.state==='met'&&
+        !proofAvailable(state,n.id,(id,refs)=>this.checkPassed(data,id,refs))).map(n=>n.id)
+    }
   }
   /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} result - trusted validator result. @param {string} proofRef - private original reference. @returns {Promise<string>} independently checked current verdict. */
   async verdict(access: TaskAccess,result: Record<string, unknown>,proofRef: string) : Promise<string> {
@@ -600,12 +620,47 @@ tail: Promise<void>;
     const value=immutableValue(this.parseSource(source,bytes)),text=JSON.stringify(value),result=Object.freeze({value,text})
     this.derived.set(key,data.manifest.scope.taskId,result,Buffer.byteLength(text)*2);return result
   }
+  /** Match sources only using the Host identity inside this run. */
+  private comparableSources(data:TaskData, refs:string[]) {
+    const resources=currentResources(data),run=explorationRun(data)
+    return refs.map(original=>{
+      const asset=taskAsset(data,original,true)
+      if(!asset)return {original,latest:null}
+      const descriptor=eventResourceDescriptor(asset,run)
+      const latest=descriptor.groupingReason==='host_identity'?resources.get(descriptor.id)?.snapshots.at(-1):null
+      return {original,latest:latest??null}
+    })
+  }
+  /** Re-evaluate the original expression with the latest comparable observations. */
+  private async currentAssertion(data:TaskData,proof:import('./task-criteria.ts').CheckedProof,
+    read:(artifact:import('./task-criteria.ts').Artifact)=>Promise<Buffer>):Promise<NonNullable<typeof proof.freshness>> {
+    const assertion=proof.value.assertion
+    validateAssertion(assertion)
+    const compared=this.comparableSources(data,assertionRefs(assertion))
+    const values=new Map<string,unknown>()
+    try{
+      for(const {original,latest} of compared){
+        if(!latest)return {status:'unavailable',compared}
+        const source=this.originalSource(data,latest),prior=this.originalSource(data,original)
+        if(source.kind!==prior.kind||source.format!==prior.format)return {status:'unavailable',compared}
+        const bytes=latest===original?proof.files.get(original):await read(source.artifact)
+        if(!bytes)return {status:'unavailable',compared}
+        values.set(original,this.sourceDocument(data,source,bytes).value)
+      }
+      const passed=evaluateAssertion(assertion,values).passed
+      return {status:passed?'passed':'conflict',compared}
+    }catch{return {status:'unavailable',compared}}
+  }
   private assertionKey(data:TaskData,id:string):string {
     return canonical(['assertion-v1',explorationRun(data),id,taskAsset(data,id,true)?.data.data])
   }
   checkPassed(data:TaskData,id:string,evidenceRefs:string[]):boolean {
     const checked=data.checkedProofs?.get(id),v=checked?.value
     if(!v||!checked||v.kind!=='structured_check'||v.schemaVersion!==2||!validRunScope(v.run)||!sameRunScope(v.run,explorationRun(data))||!Array.isArray(v.sources)||!v.sources.length)return false
+    if(data.manifest.schemaVersion===3){
+      const fresh=checked.freshness
+      if(fresh?.status!=='passed'||canonical(fresh.compared)!==canonical(this.comparableSources(data,fresh.compared.map(source=>source.original))))return false
+    }
     try{
       const cached=this.derived.get<{refs:string[];passed:boolean}>(this.assertionKey(data,id))
       if(cached)return cached.refs.every(ref=>evidenceRefs.includes(ref))&&cached.passed
@@ -660,19 +715,36 @@ tail: Promise<void>;
           if(data.events.length!==version||data.events.at(-1)?.hash!==tail||this.evidenceReads.get(data)!==token)throw new TaskError('task_busy','task or evidence read changed before check publication; read the task again')
           data.checkedProofs=new Map(data.checkedProofs)
           if(available){
-            data.checkedProofs.set(checkRef,{value:proof.value,files})
-            data.evidenceIssues=(data.evidenceIssues??[]).filter(id=>id!==checkRef)
+            const checked:import('./task-criteria.ts').CheckedProof={value:proof.value,files}
+            if(data.manifest.schemaVersion===3){
+              const compared=this.comparableSources(data,assertionRefs(command.assertion))
+              if(compared.every(pair=>pair.latest===pair.original)){
+                checked.freshness={status:evaluation.passed?'passed':'conflict',compared}
+              }else{
+                await this.refreshEvidence(access)
+                checked.freshness=data.checkedProofs?.get(checkRef)?.freshness
+                if(!data.checkedProofs?.has(checkRef))available=false
+              }
+            }
+            if(available){
+              data.checkedProofs.set(checkRef,checked)
+              data.evidenceIssues=(data.evidenceIssues??[]).filter(id=>id!==checkRef)
+            }
             this.derived.set(this.assertionKey(data,checkRef),data.manifest.scope.taskId,{refs:sources.map(s=>s.ref),passed:evaluation.passed},JSON.stringify(sources.map(s=>s.ref)).length+32)
           }else{data.checkedProofs.delete(checkRef);data.evidenceIssues=[...new Set([...(data.evidenceIssues??[]),checkRef])]}
         }
-        if(checkRef){const available=data.checkedProofs?.get(checkRef);planned.result.status=available?this.checkPassed(data,checkRef,assertionRefs(command.assertion as import('./exploration-checks.ts').Assertion))?'passed':'failed':'unavailable';planned.result.ruleSource='agent';planned.result.evaluation=available?.value.evaluation??null}
+        if(checkRef){const available=data.checkedProofs?.get(checkRef);planned.result.status=available&&available.freshness?.status!=='unavailable'?this.checkPassed(data,checkRef,assertionRefs(command.assertion as import('./exploration-checks.ts').Assertion))?'passed':'failed':'unavailable';planned.result.ruleSource='agent';planned.result.evaluation=available?.value.evaluation??null}
         if(planned.changes.completed){
           if(taskFacts(data).criteria.some(c=>c.source==='code_verified'&&c.status!=='passed'))throw new TaskError('invalid_request','required trusted conditions remain unverified')
           const state=explorationState(data)
           for(const goal of state.nodes.values())if(goal.kind==='goal'&&goal.id!==command.goal_id){
-            if(!proofAvailable(state,goal.id,(id,refs)=>this.checkPassed(data,id,refs)))throw new TaskError('invalid_request','an earlier goal proof is no longer available; re-establish it before completion')
+            if(!proofAvailable(state,goal.id,(id,refs)=>this.checkPassed(data,id,refs))){
+              if(data.manifest.schemaVersion===2)throw new TaskError('invalid_request','an earlier goal proof is no longer available; re-establish it before completion')
+              planned.changes.completed=false
+              break
+            }
           }
-          beforeComplete(true)
+          if(planned.changes.completed)beforeComplete(true)
         }
         const result={...planned.result,requestId,...(planned.changes.completed?{state:'completed'}:{})}
         assertExplorationCapacity(payload(result))
@@ -690,7 +762,7 @@ tail: Promise<void>;
     const version=data.events.length
     await this.refreshEvidence(access)
     const state=explorationState(data),resources=currentResources(data)
-    const identity=graphProjectionId(hash(canonical([access.run,version,data.evidenceIssues??[],query.op,query.q??'',query.id??''])))
+    const identity=graphProjectionId(hash(canonical([access.run,version,data.evidenceIssues??[],data.unverifiedGoals??[],query.op,query.q??'',query.id??''])))
     if((query.before!==undefined&&!query.projectionId)||(query.projectionId!==undefined&&query.projectionId!==identity))throw new TaskError('task_not_bound','query projection changed; restart without a cursor')
     const limit=query.limit??20
     if(!Number.isSafeInteger(limit)||Number(limit)<1||Number(limit)>100||(query.q!==undefined&&(typeof query.q!=='string'||query.q.length>200))||(query.before!==undefined&&(typeof query.before!=='string'||query.before.length>200))||(query.id!==undefined&&(typeof query.id!=='string'||query.id.length>200)))throw new TaskError('invalid_request','invalid task query arguments')
@@ -785,7 +857,7 @@ tail: Promise<void>;
       currentProjection=this.semanticProjection(data,access.run,value)
       if((offset>0&&!projectionId)||(projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','semantic detail changed; restart from zero')
     }
-    else if(asset)value=asset.kind==='evidence'?{...asset,data:{sha256:asset.data.sha256,bytes:asset.data.bytes,originalAvailable:data.checkedProofs?.has(asset.id)??false}}:asset
+    else if(asset)value=asset.kind==='evidence'?{...asset,data:{sha256:asset.data.sha256,bytes:asset.data.bytes,originalAvailable:data.checkedProofs?.has(asset.id)??false,...(data.manifest.schemaVersion===3?{freshness:data.checkedProofs?.get(asset.id)?.freshness??null}:{})}}:asset
     else if(id==='exploration:guide'&&isExploration(data.manifest))value={text:EXPLORATION_GUIDE,source:'plugin_instructions'}
     else if(id==='waiting')value={current:data.state==='active'?data.waiting??null:null,history:data.events.filter(event=>['wait_requested','wait_input','wait_resolved'].includes(event.type)).map(event=>({sourceSeq:event.seq,type:event.type,...event.data}))}
     else if(criterion)value={id:criterion.id,kind:'criterion',source:criterion.source,data:criterion,proofRefs:criterion.status==='passed'&&facts.proofRef?[facts.proofRef]:[],traceRef:'graph:exploration'}
@@ -804,6 +876,7 @@ tail: Promise<void>;
       if(data.unhealthy)throw new TaskError('task_unavailable','derived details require healthy task history; original details remain readable')
       if(!this.graph)throw new TaskError('task_unavailable','graph component is unavailable')
       data.liveDocumentToken=this.controlDocument?.(access)
+      if(data.manifest.schemaVersion===3)await this.refreshEvidence(access)
       const input=graphInput(data,this.graphConfig),hash=graphHash(JSON.stringify(input));currentProjection=graphProjectionId(hash)
       if((offset>0&&!projectionId) || (projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','projection changed or identity is missing; restart detail at offset zero')
       const known=this.detailLengths.get(data)

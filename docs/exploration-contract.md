@@ -20,7 +20,7 @@ receipts cannot prove goals. A fact's business interpretation is Agent-authored;
 Host checks never become an independent business verdict.
 
 Generation 1 tasks keep their original format and behavior. New generic tasks
-use workflowRef exploration and generation 3. Existing generation 2 tasks keep their original direction format. Every generation 3 direction links to one or more distinct goals in its own run through an intent ? goal (serves_goal) relation. Read list_goals before add_intent. No implicit migration, URL-based
+use workflowRef exploration and generation 3. Existing generation 2 tasks keep their original direction format. Every generation 3 direction links to one or more distinct goals in its own run through an intent → goal (serves_goal) relation. Read list_goals before add_intent. No implicit migration, URL-based
 resource identity, cross-run proof, scope widening or page-action replay is allowed.
 Existing six tools carry the new semantic operations. New observations override
 all Host-owned flags and identities; source content is untrusted data.
@@ -74,3 +74,13 @@ import retains trusted identity checks and `import_confirmed`. Both paths share
 XLSX traversal and page file materialization. Legacy workbook restrictions,
 lexical personnel values, upload MIME/events and observer lifecycle are preserved;
 only the generic page strategy requires a secure-context digest.
+
+Generation 3 exposes recorded and effective goal state. A new snapshot of the same
+Host-identified document or file re-evaluates stored assertions against the latest
+original. Inspect the check asset for its comparison references. A conflict or
+unavailable comparison withdraws that proof. A goal with another valid proof
+stays met. Historical completion remains visible. Explicit reads recheck originals
+without dispatching actions. The current work set lists unresolved goals, related
+directions and evidence within the task-view budget. Use list_goals and node_detail
+for the rest. The goal detail distinguishes Host dispatch checks, source-backed
+conditions and text hints interpreted by the Agent.

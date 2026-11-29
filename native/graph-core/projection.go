@@ -54,6 +54,7 @@ type Event struct {
 
 // Input is a complete sanitized replay snapshot plus current proof references.
 type Input struct {
+	UnverifiedGoals   []string    `json:"unverifiedGoals,omitempty"`
 	Exploration       bool        `json:"exploration,omitempty"`
 	LiveDocumentToken string      `json:"liveDocumentToken"`
 	Scope             Scope       `json:"scope"`
@@ -268,6 +269,13 @@ func buildReplay(ctx context.Context, in Input, id string, oracle func(*Projecti
 	}
 	if len(in.Events) > 0 && in.TailHash != in.Events[len(in.Events)-1].Hash {
 		return nil, errors.New("invalid_tail")
+	}
+	for _, id := range in.UnverifiedGoals {
+		goal := p.index[id]
+		if goal == nil || goal.Kind != "goal" || goal.run != in.Scope || goal.Data["state"] != "met" {
+			return nil, errors.New("invalid_unverified_goal")
+		}
+		goal.Data["state"] = "open"
 	}
 	if !in.Exploration {
 		p.add(goalID(in.Scope), "goal", "user_declared", 1, in.Scope, map[string]any{"goal": in.Goal})

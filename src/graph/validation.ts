@@ -29,6 +29,7 @@ function expected(input:GraphInput):{refs:Map<string,Expected>;edges:Map<string,
  }
  const run=input.scope
  if(!input.exploration)add(goal(input.scope),{kind:'goal',source:'user_declared',sourceSeq:1,data:{goal:input.goal},run})
+ for(const id of input.unverifiedGoals??[]){const n=result.get(id);if(!n||n.kind!=='goal'||!sameRunScope(n.run,input.scope)||n.data.state!=='met')bad();n.data.state='open'}
  for(const c of input.criteria){
   add(c.id,{kind:'criterion',source:c.source,sourceSeq:1,data:{label:c.label,status:c.status,validatorId:c.validatorId??'',validatorVersion:c.version??0},run})
   if(c.source==='code_verified'&&c.status==='passed')link(`proof-edge-${input.proofSeq}-${c.id}`,input.proofRef,c.id,'proves',input.proofSeq)

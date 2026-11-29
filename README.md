@@ -231,3 +231,5 @@ Source builds use Go 1.26.5 and
 `npm run build`, which emits the Host, Client and native artifacts. See the
 [upgrade guide](docs/upgrade-v5.md) before reloading. Protocol v5 retains kernel
 v5, RPC v2 and existing journal generations without migrating or replaying history.
+
+New exploration tasks use generation 3. Use `list_goals` to link each direction to a current goal. Task views prioritize unresolved goals and recheck comparable evidence. See the [exploration contract](docs/exploration-contract.md).

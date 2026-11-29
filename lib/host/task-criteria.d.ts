@@ -7,6 +7,13 @@ export type Artifact = {
 export type CheckedProof = {
     value: Record<string, unknown>;
     files: Map<string, Buffer>;
+    freshness?: {
+        status: 'passed' | 'conflict' | 'unavailable';
+        compared: {
+            original: string;
+            latest: string | null;
+        }[];
+    };
 };
 /** @param {unknown} value - disk reference. @returns {value is Artifact} bounded, relative evidence file reference. */
 export declare function validArtifact(value: unknown): value is Artifact;

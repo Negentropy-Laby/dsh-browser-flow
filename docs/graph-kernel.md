@@ -1,6 +1,6 @@
 # Graph kernel
 
-Current runtime: Browser Flow v5, RPC v2, kernel v5; generation 1 is preserved and new exploration uses generation 2.
+Current runtime: Browser Flow v5, RPC v2, kernel v5; generation 1 is preserved and new exploration uses generation 3.
 
 Host task journals, ownership, evidence validation, waits and unknown-write
 blocking remain authoritative. A derived graph cannot grant control, validate a
@@ -243,7 +243,7 @@ Host and Client require Browser Flow protocol 5; the native manifest and worker
 handshake require kernel version 5 and RPC 2. Framed RPC 2 and `structural-v1` cold rules remain
 unchanged. Older workers and continuation identities are refused. Generation 1
 keeps its original journal bytes and operation-based semantics; new exploration
-tasks use generation 2, semantic goals/intents/facts/hints and planning rounds.
+tasks use generation 3, semantic goals/intents/facts/hints and planning rounds.
 Unversioned/damaged histories keep their read-only behavior and do not start
 derived workers; healthy generation-1 records retain their capabilities.
 See [the v5 upgrade guide](upgrade-v5.md) for the paired rollout and compatibility

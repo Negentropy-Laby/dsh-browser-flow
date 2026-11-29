@@ -123,6 +123,18 @@ export declare function taskView(task: import('./task-store.ts').TaskData, budge
             status: string;
             reason: string;
         };
+        goalFocus?: {
+            total: number;
+            items: {
+                id: string;
+                text: string;
+                directions: string[];
+                evidence: string[];
+                details: string;
+            }[];
+            query: string;
+            truncated: boolean;
+        } | undefined;
     };
 } | {
     basic_law_index: {
@@ -194,5 +206,17 @@ export declare function taskView(task: import('./task-store.ts').TaskData, budge
             status: string;
             reason: string;
         };
+        goalFocus?: {
+            total: number;
+            items: {
+                id: string;
+                text: string;
+                directions: string[];
+                evidence: string[];
+                details: string;
+            }[];
+            query: string;
+            truncated: boolean;
+        } | undefined;
     };
 };

@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import {mkdtemp,rm,writeFile,readFile,rename,mkdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
+import {pageIdentity} from '../src/task-resources.ts'
 import {TaskStore} from '../src/task-store.ts'
 import {explorationState,currentResources,assertExplorationCapacity,taskAsset} from '../src/task-exploration.ts'
 import {graphInput} from '../src/task-projections.ts'
 import {resolveConfig} from '../src/config.ts'
 import {GraphWorkers} from '../src/graph/worker.ts'
 import {graphRuntime,graphBinary} from './helpers/graph-process.ts'
-import {expectFailure} from './helpers/assertions.ts'
+import {expectFailure,expectRecord,expectString} from './helpers/assertions.ts'
 
 async function setup(t:import('node:test').TestContext,criteria:string[]=[],graph=false){
  const root=await mkdtemp(join(tmpdir(),'bf-generic-')),config=resolveConfig(undefined),worker=graph?new GraphWorkers(config,graphBinary):undefined
@@ -20,7 +21,8 @@ async function setup(t:import('node:test').TestContext,criteria:string[]=[],grap
  let counter=0
  const run=(command:Record<string,unknown>,id='r-'+(++counter))=>store.explore(access,command,id,store.openTask(access).events.length)
  const start=async()=>{const made=await run({op:'add_intent',goal_ids:[...explorationState(store.openTask(access)).nodes.values()].filter(n=>n.kind==='goal').map(n=>n.id),summary:'Inspect and establish the requested outcome'});await run({op:'claim_intent'});return (made.ids as string[])[0]}
- const observe=()=>store.asset(access,'page',{contextOnly:false,documentToken:'document-a',result:{status:'settled',items:['A','B']}},'host',{persistOriginal:true})
+ const resourceIdentity=(documentToken:string)=>pageIdentity(access.run,{connectionInstanceId:'fixture',connectionGeneration:1,lease:'guest',partition:'test',documentToken},'observation')
+ const observe=(status='settled',documentToken='document-a')=>store.asset(access,'page',{resourceIdentity:resourceIdentity(documentToken),contextOnly:false,documentToken,result:{status,items:['A','B']}},'host',{persistOriginal:true})
  const checked=async(ref:string)=>{const r=await run({op:'check_evidence',assertion:{op:'equals',left:{ref,path:['result','status']},right:{value:'settled'}}});return String(r.check_ref)}
  const record=async(ref:string,check:string)=>{const r=await run({op:'record_fact',summary:'Observed the requested outcome',confidence:'observed',evidence_refs:[ref],check_refs:[check],asset_ids:[...currentResources(store.openTask(access)).keys()]});return (r.ids as string[])[0]}
  return {root,store,get access(){return access},set access(a){access=a},run,start,observe,checked,record,worker,config}
@@ -112,6 +114,62 @@ test('tampered original invalidates checks and cannot close remaining original c
  assert.equal((result.value as any).evidenceVerification,'unavailable')
  assert.equal(data.state,'active')
 })
+test('a newer comparable original changes effective goals and graph while retaining historical proof',async t=>{
+ const h=await setup(t,['Second condition'],true)
+ await h.start()
+ const original=await h.observe(),check=await h.checked(original),fact=await h.record(original,check)
+ const other=await h.observe('settled','other-document'),otherCheck=await h.checked(other),independent=await h.record(other,otherCheck)
+ await h.run({op:'finish_intent'})
+ const data=h.store.openTask(h.access),goals=[...explorationState(data).nodes.values()].filter(n=>n.kind==='goal')
+ await h.run({op:'prove_goal',goal_id:goals[0].id,evidence_id:fact,reason:'Observed'})
+ await h.run({op:'prove_goal',goal_id:goals[0].id,evidence_id:independent,reason:'Independent document'})
+ const changed=await h.observe('reversed')
+ const current=async()=>JSON.parse(expectString(expectRecord(await h.store.detail(h.access,goals[0].id,0,6000)).text))
+ assert.equal((await current()).state,'met')
+ const diagnostic=JSON.parse(expectString(expectRecord(await h.store.detail(h.access,check,0,6000)).text)).data.freshness
+ assert.equal(diagnostic.status,'conflict')
+ assert.deepEqual(diagnostic.compared,[{original,latest:changed}])
+ await h.observe('reversed','other-document')
+ const length=data.events.length,goal=await current()
+ assert.equal(goal.state,'open');assert.equal(goal.recordedState,'met')
+ const graph=JSON.parse(expectString(expectRecord(await h.store.detail(h.access,'graph:exploration',0,50000)).text))
+ assert.equal(graph.nodes.find((n:{id:string})=>n.id===goal.id).data.state,'open')
+ const view=await h.store.view(h.access,1800)
+ assert.equal(view.active_context.goalFocus?.total,2)
+ assert.ok(view.active_context.goalFocus?.items.some(item=>item.id===goal.id))
+ assert.ok(JSON.stringify(view).length<=1800)
+ assert.equal(data.events.length,length)
+ await h.store.close()
+ const restored=new TaskStore(h.root,{name:'test',home:join(h.root,'home')},1000)
+ t.after(()=>restored.close())
+ const access=await restored.forSession('owner')
+ assert.equal(JSON.parse(expectString(expectRecord(await restored.detail(access,goal.id,0,6000)).text)).state,'open')
+ assert.equal(restored.openTask(access).events.length,length)
+})
+
+test('long history leaves the oldest unresolved goal and its direction discoverable without Go',async t=>{
+ const h=await setup(t),intent=await h.start()
+ const data=h.store.openTask(h.access),goal=[...explorationState(data).nodes.values()].find(n=>n.kind==='goal')!
+ await h.run({op:'record_fact',summary:'Found alternative',confidence:'inferred'})
+ await h.run({op:'finish_intent'})
+ for(let i=0;i<12;i++)await h.run({op:'add_hint',text:'Unrelated note '+i+'x'.repeat(500)})
+ const view=await h.store.view(h.access,1800)
+ const focus=view.active_context.goalFocus!
+ assert.equal(focus.items[0]?.id,goal.id)
+ assert.ok(focus.items[0].directions.includes(intent))
+ assert.ok(focus.items[0].evidence.length)
+ assert.equal(view.active_context.graph.status,'unavailable')
+ assert.ok(JSON.stringify(view).length<=1800)
+})
+
+test('unidentified snapshots cannot certify a current generation 3 goal',async t=>{
+ const h=await setup(t);await h.start()
+ const id=await h.store.asset(h.access,'page',{result:{status:'settled'}},'host',{persistOriginal:true})
+ const check=await h.run({op:'check_evidence',assertion:{op:'exists',left:{ref:id,path:['result']}}})
+ assert.equal(check.status,'unavailable')
+ await assert.rejects(h.record(id,String(check.check_ref)),/failed|unavailable/)
+})
+
 test('cross-run originals and stale command versions are rejected',async t=>{
  const h=await setup(t);await h.start();const ref=await h.observe(),old=h.access
  h.access=await h.store.revise(h.access,{goal:'Revised result'})
@@ -163,7 +221,8 @@ test('mandatory earlier goal evidence is rechecked before the final completion',
  await h.run({op:'prove_goal',goal_id:goals[0].id,evidence_id:firstFact,reason:'First result'})
  const data=h.store.openTask(h.access),row=data.events.find(e=>e.data.id===first)!
  await writeFile(join(data.dir,(row.data.data as any).original.path),'changed')
- await assert.rejects(h.run({op:'prove_goal',goal_id:goals[1].id,evidence_id:secondFact,reason:'Second result'}),/earlier goal proof/)
+ const partial=await h.run({op:'prove_goal',goal_id:goals[1].id,evidence_id:secondFact,reason:'Second result'})
+ assert.notEqual(partial.state,'completed')
  assert.equal(data.state,'active')
 })
 test('task completion withdraws control before a real journal failure and never returns success',async t=>{
@@ -267,7 +326,7 @@ test('normal tools replay a lost completion acknowledgement without reacquiring 
   assert.equal(result.ok,true,JSON.stringify(result));return result.value
  }
  await run({op:'add_intent',goal_ids:[[...explorationState(data).nodes.values()].find(n=>n.kind==='goal')!.id],summary:'Inspect result'});await run({op:'claim_intent'})
- const ref=await store.asset(access,'page',{contextOnly:false,result:'ok'},'host',{persistOriginal:true})
+ const ref=await store.asset(access,'page',{resourceIdentity:pageIdentity(access.run,{connectionInstanceId:'fixture',connectionGeneration:1,lease:'guest',partition:'test',documentToken:'test'},'observation'),contextOnly:false,result:'ok'},'host',{persistOriginal:true})
  const check=await run({op:'check_evidence',assertion:{op:'equals',left:{ref,path:['result']},right:{value:'ok'}}})
  const fact=await run({op:'record_fact',summary:'Observed result',confidence:'observed',evidence_refs:[ref],check_refs:[check.check_ref]})
  await run({op:'finish_intent'})

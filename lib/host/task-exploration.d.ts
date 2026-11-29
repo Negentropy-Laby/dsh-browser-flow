@@ -27,6 +27,7 @@ export interface ExplorationChange {
     completed: boolean;
 }
 export interface ExplorationState {
+    generation: number;
     nodes: ReadonlyMap<string, ExplorationNode>;
     edges: readonly ExplorationEdge[];
     phase: 'planner' | 'worker';
@@ -99,10 +100,11 @@ export declare function explorationNodeView(n: ExplorationNode, state: Explorati
     summary: string;
     goal_ids?: string[] | undefined;
     data: Record<string, unknown>;
+    recordedState?: string | undefined;
+    state: string;
     id: string;
     kind: ExplorationKind;
     source: "agent" | "host" | "user_declared";
-    state: string;
     asset_ids: string[];
     sourceSeq?: number;
 };
@@ -119,10 +121,11 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         summary: string;
         goal_ids?: string[] | undefined;
         data: Record<string, unknown>;
+        recordedState?: string | undefined;
+        state: string;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
-        state: string;
         asset_ids: string[];
         sourceSeq?: number;
     }[];
@@ -139,10 +142,11 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         summary: string;
         goal_ids?: string[] | undefined;
         data: Record<string, unknown>;
+        recordedState?: string | undefined;
+        state: string;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
-        state: string;
         asset_ids: string[];
         sourceSeq?: number;
     }[];
@@ -154,10 +158,11 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         summary: string;
         goal_ids?: string[] | undefined;
         data: Record<string, unknown>;
+        recordedState?: string | undefined;
+        state: string;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
-        state: string;
         asset_ids: string[];
         sourceSeq?: number;
     }[];
@@ -169,10 +174,11 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         summary: string;
         goal_ids?: string[] | undefined;
         data: Record<string, unknown>;
+        recordedState?: string | undefined;
+        state: string;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
-        state: string;
         asset_ids: string[];
         sourceSeq?: number;
     }[];
@@ -184,10 +190,11 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         summary: string;
         goal_ids?: string[] | undefined;
         data: Record<string, unknown>;
+        recordedState?: string | undefined;
+        state: string;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
-        state: string;
         asset_ids: string[];
         sourceSeq?: number;
     }[];
@@ -199,10 +206,11 @@ export declare function explorationOverview(task: TaskData, state?: ExplorationS
         summary: string;
         goal_ids?: string[] | undefined;
         data: Record<string, unknown>;
+        recordedState?: string | undefined;
+        state: string;
         id: string;
         kind: ExplorationKind;
         source: "agent" | "host" | "user_declared";
-        state: string;
         asset_ids: string[];
         sourceSeq?: number;
     }[];

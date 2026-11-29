@@ -37,6 +37,7 @@ export type TaskData = {
     storageIssue?: string;
     checkedProofs?: Map<string, import("./task-criteria.ts").CheckedProof>;
     evidenceIssues?: string[];
+    unverifiedGoals?: string[];
     liveDocumentToken?: string;
     waiting?: import("./task-wait.ts").UserWait;
     waitInput?: {
@@ -146,6 +147,7 @@ export declare class TaskStore {
     readArtifact(data: TaskData, ref: import('./task-criteria.ts').Artifact, verify?: boolean): Promise<Buffer>;
     /** @param {TaskAccess} access - owner. @returns {Promise<void>} request-local verification and final content recheck of each unique original, fenced to the exact run and journal position. */
     refreshEvidence(access: TaskAccess): Promise<void>;
+    private updateGoalEvidence;
     /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} result - trusted validator result. @param {string} proofRef - private original reference. @returns {Promise<string>} independently checked current verdict. */
     verdict(access: TaskAccess, result: Record<string, unknown>, proofRef: string): Promise<string>;
     /** @param {TaskAccess} access - capability. @param {string} kind - code-owned asset kind. @param {Record<string,unknown>} data - safe facts; raw personnel remain in private evidence. @param {'host'|'code_verified'} [source] - factual authority. @returns {Promise<string>} unique task-local reference, never deduplicated by name or content. */
@@ -157,6 +159,10 @@ export declare class TaskStore {
     private originalSource;
     private parseSource;
     private sourceDocument;
+    /** Match sources only using the Host identity inside this run. */
+    private comparableSources;
+    /** Re-evaluate the original expression with the latest comparable observations. */
+    private currentAssertion;
     private assertionKey;
     checkPassed(data: TaskData, id: string, evidenceRefs: string[]): boolean;
     /** The only semantic mutation entry. It never dispatches a page command. */

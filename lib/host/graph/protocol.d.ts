@@ -89,6 +89,7 @@ export interface Criterion {
 }
 /** A complete replay snapshot, scoped before projection. */
 export interface GraphInput {
+    unverifiedGoals?: string[];
     exploration?: boolean;
     scope: RunScope;
     version: number;

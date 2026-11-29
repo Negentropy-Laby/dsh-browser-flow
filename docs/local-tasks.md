@@ -1,6 +1,6 @@
 # Local tasks and infrastructure
 
-New generic tasks need only a goal; exact origins are optional task scope. Omitted or empty origins allow the owning Session's HTTP(S) pages. They use generation 2 and the ARTEX-style exploration loop described in [workflow.md](workflow.md); no local definition is required. Plugin activation enables browser capability without browser-control or page approval. The definition-specific instructions below describe generation-1 compatibility. A semantic intent contains browser attempts; Agent business assessments and Host evidence checks remain distinct.
+New generic tasks need only a goal; exact origins are optional task scope. Omitted or empty origins allow the owning Session's HTTP(S) pages. They use generation 3 and the ARTEX-style exploration loop described in [workflow.md](workflow.md); no local definition is required. Plugin activation enables browser capability without browser-control or page approval. The definition-specific instructions below describe generation-1 compatibility. A semantic intent contains browser attempts; Agent business assessments and Host evidence checks remain distinct.
 
 `/tasks/` is ignored at the repository root and excluded from the package's explicit file whitelist. Keep local definitions, instructions, input files and detailed evidence there. Infrastructure, trusted site safety policies and synthetic fixtures stay tracked outside it. Build and cleanup never delete local tasks.
 
@@ -20,7 +20,7 @@ The profile store acquires one cross-process writer lease in a verified local OS
 
 Every async resumption rechecks the exact Agent, task/run, lease, document, epoch, connection and generation. These are routing identities, not user approval gates. Detaching clears control before any journal operation. Shutdown stops admission, detaches, drains admitted operations and their final records, then releases storage. A task-log error cannot hold the page binding open. A readable existing journal can be opened without a writer for safe task inspection; it cannot enable new writes.
 
-Recovery preserves valid history and damaged original bytes; it never truncates evidence or sends a command. Incomplete attempts and damaged tails block writes. Unknown results remain blocked through new runs, revisions, handoff and restart. User cancellation/handoff does not assert business success. New generation-2 exploration tasks can also complete after all mandatory goals obtain current source-backed proofs; that conclusion remains Agent-authored.
+Recovery preserves valid history and damaged original bytes; it never truncates evidence or sends a command. Incomplete attempts and damaged tails block writes. Unknown results remain blocked through new runs, revisions, handoff and restart. User cancellation/handoff does not assert business success. New generation-3 exploration tasks can also complete after all mandatory goals obtain current source-backed proofs; that conclusion remains Agent-authored.
 
 Only a synchronized, valid unknown receipt sets the durable unknown-write block. Invalid or duplicate receipts leave the task state unchanged. A journal write or synchronization failure independently blocks writes until safe handoff; it cannot be treated as an unexecuted action.
 

@@ -35,7 +35,7 @@ export interface Criterion {
 }
 /** A complete replay snapshot, scoped before projection. */
 export interface GraphInput {
-  exploration?:boolean; scope: RunScope; version: number; tailHash: string; goal: string; constraints: string[]
+  unverifiedGoals?:string[]; exploration?:boolean; scope: RunScope; version: number; tailHash: string; goal: string; constraints: string[]
   criteria: Criterion[]; events: GraphEvent[]; protected: string[]; proofRef: string; proofSeq: number
   coldRounds: number; minGroup: number; liveDocumentToken: string
 }
