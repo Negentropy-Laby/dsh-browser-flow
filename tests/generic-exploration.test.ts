@@ -360,7 +360,7 @@ for(const count of [32,33,64])test(`${count} original sources support check, fac
 })
 test('batch edge and expanded payload limits reject atomically before evidence IO',async t=>{
  const h=await setup(t);await h.start();const refs:string[]=[]
- for(let i=0;i<29;i++)refs.push(await h.observe())
+ for(let i=0;i<29;i++)refs.push(await h.observe('settled','document-'+i))
  const data=h.store.openTask(h.access),anchors=[...currentResources(data).keys()]
  let reads=0;const refresh=h.store.refreshEvidence.bind(h.store)
  h.store.refreshEvidence=async(...args)=>{reads++;return refresh(...args)}

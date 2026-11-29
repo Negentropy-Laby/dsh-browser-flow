@@ -14,7 +14,7 @@ Planner 通过任务 query 读取 `graph_overview`、`list_goals`、`list_facts`
 
 所有语义写入使用 `browser_act(action:"explore", explore:{op,...}, requestId, expectedVersion)`。版本取最新工具返回的 `contextVersion`。相同 ID 仅能重试同一个语义请求；页面操作不重放。
 
-1. `add_intent` 用 summary 描述探索方向，传已有 fact 的 parent_ids、资源 asset_ids；无父事实时挂到起点事实。每批最多四条，priority 为 0–10，默认 5，数值越高越先处理。
+1. `add_intent` 用 summary 描述探索方向。第 3 代任务的每条方向都要传入由 list_goals 返回的 goal_ids，还可以传已有 fact 的 parent_ids、资源 asset_ids；无父事实时挂到起点事实。每批最多四条，priority 为 0–10，默认 5，数值越高越先处理。
 2. `claim_intent` 领取一条方向，进入 Worker 阶段。方向可以包含多次观察和操作；一次点击是 attempt，不是探索方向。
 3. 按实时观察使用 `browser_find/act/wait`。文档或引用变化后重新读取；歧义不能以取第一项消除。区域及表格观察只说明当前 DOM，不能证明业务全集完整。
 4. `record_fact` 回写综合结论，区分 observed/inferred，包含否定结果。资产、页面快照与结论分别记录；新线索交给下一轮 Planner。
