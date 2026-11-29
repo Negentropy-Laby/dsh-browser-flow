@@ -274,8 +274,9 @@ closing: Promise<void> | undefined;
   leaseOf(caller: ResolvedCaller) {
     const lease = this.state.leaseFor(caller.agent, caller.agentInstanceToken, caller.sessionId)
     if (lease === undefined) return failure('stale_observation', 'no current page binding; observe the page before acting or waiting')
-    const page=this.state.connectionsFor(caller.sessionId).find(connection=>connection.instanceId===lease.connectionInstanceId&&connection.generation===lease.connectionGeneration)?.pages.find(page=>page.lease===lease.lease&&page.partition===lease.partition)
-    if(!page||page.documentToken!==lease.documentToken)return failure('stale_observation','the page binding changed; observe the current page')
+    const connection=this.state.connectionsFor(caller.sessionId).find(connection=>connection.instanceId===lease.connectionInstanceId&&connection.generation===lease.connectionGeneration)
+    const page=connection?.pages.find(page=>page.lease===lease.lease&&page.partition===lease.partition)
+    if(!page||connection?.retiredDocuments?.has(page.lease)||page.documentToken!==lease.documentToken)return failure('stale_observation','the page binding changed; observe the current page')
     if(lease.task){
       const access=this.tasks.current(caller.sessionId)
       if(!access||!sameRunScope(access.run,lease.task))return failure('stale_observation','observe the current task page')
@@ -300,6 +301,7 @@ closing: Promise<void> | undefined;
       const candidates=new Map<string,Candidate>(),conflicts=new Set<string>()
       const freshAfter=this.now()-Math.min(this.config.commandBudgetMs/2,this.config.connectionIdleMs/2,3_000)
       for(const connection of this.state.connectionsFor(caller.sessionId))for(const page of connection.pages){
+        if(connection.retiredDocuments?.has(page.lease))continue
         const prior=candidates.get(page.lease)
         if(conflicts.has(page.lease))continue
         if(prior&&prior.page.partition!==page.partition){conflicts.add(page.lease);candidates.delete(page.lease);continue}

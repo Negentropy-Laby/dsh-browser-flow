@@ -179,9 +179,9 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       }
       existing.lastSeen = now()
       existing.sessionId = hello.sessionId
-      existing.pages=hello.panel.pages.filter(page=>existing.retiredDocuments?.get(page.lease)!==page.documentToken)
+      existing.pages=hello.panel.pages
       for(const lease of existing.retiredDocuments?.keys()??[]){
-        if(!hello.panel.pages.some(page=>page.lease===lease)||existing.pages.some(page=>page.lease===lease))existing.retiredDocuments?.delete(lease)
+        if(!existing.pages.some(page=>page.lease===lease&&page.documentToken===existing.retiredDocuments?.get(lease)))existing.retiredDocuments?.delete(lease)
       }
       // Inventory changes retire old physical targets without creating a new
       // binding. A later page read may select the current target automatically.
@@ -189,7 +189,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
         if (binding.state !== 'active' || binding.connectionInstanceId !== instanceId
           || binding.connectionGeneration !== existing.generation) continue
         const page = existing.pages.find(candidate => candidate.lease === binding.lease)
-        if (!page&&existing.retiredDocuments?.has(binding.lease))continue
+        if (existing.retiredDocuments?.has(binding.lease))continue
         if (!page) applyInvalidation(binding, 'page_destroyed')
         else if (page.partition !== binding.partition) applyInvalidation(binding, 'page_replaced')
         else {
@@ -304,7 +304,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
     if (page.partition !== input.partition) {
       return failure('page_replaced', 'the page partition changed; observe the current page')
     }
-    if (!input.documentToken || page.documentToken !== input.documentToken) return failure('stale_observation', 'the document changed; observe the current page')
+    if (connection.retiredDocuments?.has(page.lease)||!input.documentToken || page.documentToken !== input.documentToken) return failure('stale_observation', 'the document changed; observe the current page')
     // One physical page carries one control lease, however many times the panel
     // reports it. Keying on the connection as well would mint a second
     // lease whenever the panel remounts (a new instance id), leaving the same
@@ -442,7 +442,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
         // instance: a remounted panel is a different instance reporting the same
         // guests, and it must see the current physical-page binding.
         const lease = [...leases.values()].find(candidate =>
-          candidate.state === 'active' && candidate.sessionId === connection.sessionId && candidate.lease === page.lease)
+          candidate.state === 'active' && candidate.sessionId === connection.sessionId && candidate.lease === page.lease && candidate.partition===page.partition && candidate.documentToken===page.documentToken && !connection.retiredDocuments?.has(page.lease))
         return {
           // `lease` is the guest identity the caller de-duplicates on. Omitting
           // it collapses every candidate page onto one entry.
@@ -527,7 +527,6 @@ export function createControlState(options: { now?: (() => number) | undefined; 
     if(previous&&(event==='page_destroyed'||event==='page_replaced'||event==='cross_origin_navigation'||(documentToken!==previous.documentToken&&event!=='revoked'))){
       connection.retiredDocuments??=new Map()
       connection.retiredDocuments.set(guestLease,previous.documentToken)
-      connection.pages=connection.pages.filter(page=>page.lease!==guestLease)
     }
     const affected = []
     for (const candidate of leases.values()) {
