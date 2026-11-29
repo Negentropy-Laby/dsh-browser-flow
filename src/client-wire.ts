@@ -1,5 +1,5 @@
 /** JSON response decoding for the panel's existing authenticated routes. */
-import {isRecord,validateCommand,type CommandEnvelope} from './protocol.ts'
+import {isRecord,validateCommand,PROTOCOL_VERSION,type CommandEnvelope,type TaskProposalView,type TaskBindingState} from './protocol.ts'
 import type {PageOperation} from './clientcore.ts'
 import {validRunScope,type RunScope} from './task-scope.ts'
 import type {PagePolicy} from './page/input.ts'
@@ -19,7 +19,7 @@ export interface BrowserBinding {
   epoch:number;nextSequence:number;connectionGeneration:number;origins:string[];pagePolicy?:PagePolicy
 }
 export interface PanelValue extends Record<string,unknown> {
-  protocolVersion?:number;generation?:number;task?:RunScope|TaskSummary|null
+  protocolVersion?:number;generation?:number;task?:RunScope|TaskSummary|null;taskBinding?:TaskBindingState;taskProposal?:TaskProposalView|null
   commands?:PanelCommand[];dropped?:string[];controls?:string[];definitions?:DefinitionOption[];agent?:AgentSummary|null
   controlLeaseId?:string;epoch?:number;documentToken?:string;nextSequence?:number;origins?:string[];pagePolicy?:PagePolicy
   binding?:BrowserBinding|null
@@ -32,6 +32,21 @@ function validBrowserBinding(value:unknown):value is BrowserBinding {
   return isRecord(value)&&validRunScope(value.task)&&['controlLeaseId','lease','partition','tabId','documentToken'].every(key=>typeof value[key]==='string')
     &&['epoch','nextSequence','connectionGeneration'].every(key=>typeof value[key]==='number'&&Number.isSafeInteger(value[key])&&value[key]>=0)
     &&strings(value.origins)&&(value.pagePolicy===undefined||isRecord(value.pagePolicy)&&typeof value.pagePolicy.adapter==='string'&&typeof value.pagePolicy.workflow==='string')
+}
+/** @param value - route data. @returns Whether it is an exact HTTP(S) origin. */
+const isOrigin=(value:unknown):value is string=>{
+  if(typeof value!=='string'||value.length===0||value.length>512)return false
+  try{const url=new URL(value);return (url.protocol==='http:'||url.protocol==='https:')&&url.origin===value&&!url.username&&!url.password}catch{return false}
+}
+/** @param value - panel proposal shape. @returns Whether every displayed field is bounded and valid. */
+export function isTaskProposal(value:unknown):value is TaskProposalView {
+  if(!isRecord(value)||typeof value.proposalId!=='string'||!/^proposal-[a-f0-9-]{36}$/.test(value.proposalId))return false
+  if(typeof value.goal!=='string'||value.goal.length===0||value.goal.length>2000||value.goal.trim().length===0)return false
+  if(!Array.isArray(value.origins)||value.origins.length===0||value.origins.length>16||!value.origins.every(isOrigin)||new Set(value.origins).size!==value.origins.length)return false
+  if(typeof value.expiresAt!=='string'||value.expiresAt.length>40||Number.isNaN(Date.parse(value.expiresAt)))return false
+  if(typeof value.state!=='string'||!['pending','confirming','failed'].includes(value.state))return false
+  if(value.error!==undefined&&(!isRecord(value.error)||typeof value.error.code!=='string'||typeof value.error.message!=='string'))return false
+  return true
 }
 /** @param value - route data. @returns Whether it contains the task fields displayed by the panel. */
 export function isTaskSummary(value:unknown):value is TaskSummary {
@@ -64,8 +79,11 @@ export function decodePanelReply(raw:unknown):PanelReply {
   const value=raw.value
   if(!isRecord(value)||value.pageId!==undefined&&typeof value.pageId!=='string')return invalid
   for(const key of ['protocolVersion','generation','epoch','nextSequence'])if(value[key]!==undefined&&(typeof value[key]!=='number'||!Number.isSafeInteger(value[key])))return invalid
+  if(value.protocolVersion!==undefined&&value.protocolVersion!==PROTOCOL_VERSION)return invalid
   for(const key of ['controlLeaseId','documentToken'])if(value[key]!==undefined&&typeof value[key]!=='string')return invalid
   for(const key of ['dropped','controls','origins'])if(value[key]!==undefined&&!strings(value[key]))return invalid
+  if(value.taskBinding!==undefined&&(typeof value.taskBinding!=='string'||!['absent','bound','unavailable'].includes(value.taskBinding)))return invalid
+  if(value.taskProposal!==undefined&&value.taskProposal!==null&&!isTaskProposal(value.taskProposal))return invalid
   if(value.task!==undefined&&value.task!==null&&!validRunScope(value.task)&&!isTaskSummary(value.task))return invalid
   if(value.binding!==undefined&&value.binding!==null&&!validBrowserBinding(value.binding))return invalid
   if(value.commands!==undefined&&(!Array.isArray(value.commands)||!value.commands.every(command=>isRecord(command)&&validateCommand({...command,kind:'command'}).ok&&(command.budgetMs===undefined||(typeof command.budgetMs==='number'&&Number.isFinite(command.budgetMs)&&command.budgetMs>=0)))))return invalid

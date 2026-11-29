@@ -8,6 +8,8 @@ part of the exploration loop. Polling cannot create a binding. Task scope,
 document freshness, command ownership and unknown-write blocking remain Host
 checks. See [plugin-level control](plugin-level-control.md).
 
+Before a task exists, the Agent can offer the goal and exact origins through `browser_task_propose`. Panel confirmation binds the new task to the Session using the specification held by the Host.
+
 The ARTEX reference separates goals, semantic intents, facts, hints and assets.
 A semantic intent can contain several browser attempts. The Host owns the journal,
 phase, evidence checks and completion; Go derives graphs and structural-v1 digests.
@@ -22,7 +24,7 @@ Host checks never become an independent business verdict.
 Generation 1 tasks keep their original format and behavior. New generic tasks
 use workflowRef exploration and generation 3. Existing generation 2 tasks keep their original direction format. Every generation 3 direction links to one or more distinct goals in its own run through an intent → goal (serves_goal) relation. Read list_goals before add_intent. No implicit migration, URL-based
 resource identity, cross-run proof, scope widening or page-action replay is allowed.
-Existing six tools carry the new semantic operations. New observations override
+Existing page tools carry the new semantic operations. New observations override
 all Host-owned flags and identities; source content is untrusted data.
 
 Completion requires every mandatory original goal and condition, current evidence,

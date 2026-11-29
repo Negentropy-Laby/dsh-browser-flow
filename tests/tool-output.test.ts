@@ -1,6 +1,6 @@
 import {expectRecord,expectList,present,expectSized} from './helpers/assertions.ts'
 /**
- * Keyless canonical and expected output for the six tools.
+ * Keyless canonical and expected output for the seven tools.
  *
  * Every tool returns one canonical value; the model-visible text and the
  * presentation metadata are derived from it. These tests pin the rendered output
@@ -19,7 +19,7 @@ import { resolveConfig } from '../src/config.ts'
 import { failure, success } from '../src/protocol.ts'
 
 /**
- * Build the six tools over a scripted service.
+ * Build the seven tools over a scripted service.
  *
  * The tools resolve the caller first and then call one service method with the
  * resolved caller; the fake implements that exact shape so the tool's argument
@@ -32,6 +32,7 @@ function toolsWith(answers:Partial<Record<'listTabs'|'observe'|'find'|'act'|'wai
   const result=(name:keyof typeof answers)=>answers[name]??failure('internal','unscripted fixture call')
   const service:import('../src/tools.ts').ToolService={
     resolveCaller(exec){calls.push(['resolveCaller',exec]);return exec.agent?success(resolvedCaller):failure('no_live_agent','this Session has no live Agent')},
+    async proposeTask(caller,input){calls.push(['proposeTask',caller,input]);return failure('internal','unscripted fixture call')},
     listTabs(caller){calls.push(['listTabs',caller]);return result('listTabs')},
     async observe(caller,signal,view,detail){calls.push(['observe',caller,signal,view,detail]);return result('observe')},
     async find(caller,query,signal){calls.push(['find',caller,query,signal]);return result('find')},

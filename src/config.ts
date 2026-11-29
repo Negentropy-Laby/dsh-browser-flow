@@ -20,6 +20,10 @@ export type BrowserFlowConfig = {
     graphMinGroup: number;
     localTasksDir: string;
     importEvidenceDir: string;
+    /** Lifetime of one in-memory Agent task proposal. */
+    taskProposalTtlMs: number;
+    /** Maximum retained proposal and proposal-result records across Sessions. */
+    taskProposalLimit: number;
 };
 
 /**
@@ -59,6 +63,8 @@ export const DEFAULTS: Readonly<BrowserFlowConfig> = Object.freeze({
   importWindowMs: 25_000,
   importEvidenceDir: '',
   localTasksDir: '',
+  taskProposalTtlMs: 600_000,
+  taskProposalLimit: 128,
 })
 
 /** Accepted range of every numeric field. @type {Readonly<Record<Exclude<keyof BrowserFlowConfig,'importEvidenceDir'|'localTasksDir'>, readonly [number, number]>>} */
@@ -84,6 +90,8 @@ const RANGES: Readonly<Record<Exclude<keyof BrowserFlowConfig, 'importEvidenceDi
   pollWaitMs: [1_000, 60_000],
   connectionIdleMs: [5_000, 600_000],
   importWindowMs: [100,900_000],
+  taskProposalTtlMs: [10_000, 3_600_000],
+  taskProposalLimit: [1, 512],
 })
 
 /**

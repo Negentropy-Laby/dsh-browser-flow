@@ -90,12 +90,13 @@ Task definitions, business instructions, input files, local configuration and
 detailed receipts belong in the private task store. This repository supplies
 infrastructure and trusted validators, without a bundled local task or an
 automatic website business state machine. Missing definitions do not prevent
-the plugin and its six tools from loading.
+the plugin and its seven tools from loading.
 
 ## Tools
 
 | Tool | Purpose |
 |---|---|
+| `browser_task_propose` | Offer a goal and exact origins for panel confirmation. The Host creates the task from the stored proposal. |
 | `browser_tabs` | List this Session's pages with `pageId`, redacted addresses and current binding state |
 | `browser_observe` | Read pages, regions, tables, selected files, task knowledge or scoped legacy views; select a page with `pageId` on a page observation |
 | `browser_find` | Bind a page when needed and locate by visible text, explicit attribute or ARIA role; refuse ambiguity |
@@ -179,6 +180,8 @@ fail validation rather than silently falling back.
 | `pollWaitMs` | 20000 | Retained legacy setting; current Client polling uses a 700 ms interval |
 | `connectionIdleMs` | 60000 | Idle connection expiry |
 | `importWindowMs` | 25000 | Supported passive import observation window |
+| `taskProposalTtlMs` | 600000 | In-memory Agent proposal lifetime; 10000–3600000 |
+| `taskProposalLimit` | 128 | Maximum retained proposals/results; 1–512 |
 | `localTasksDir` | empty | Private task root; defaults to `profileContext.home/browser-flow/tasks` |
 
 Configure local absolute directories in your private profile, never in committed

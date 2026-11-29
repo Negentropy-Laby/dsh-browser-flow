@@ -46,11 +46,13 @@ export async function qualifyInstalledPackage(){
   connection:{fetch:{register(r:Route){routes.set(r.path,r);return()=>routes.delete(r.path)}}},
   effect(f:()=>void|(()=>void|Promise<void>)){effects.push(f())},inject(_deps:string[],f:(scope:object)=>void){f(ctx)}}
  await plugin.apply(ctx,{})
- assert.equal(tools.size,6);assert.equal(routes.size,7)
+ assert.equal(tools.size,7);assert.equal(routes.size,7)
  const value=await tools.get('browser_observe')!.execute({view:'task'},{agent,signal:new AbortController().signal})
  assert.ok(value&&typeof value==='object'&&'error' in value)
  const error=value.error;assert.ok(error&&typeof error==='object'&&'code' in error);assert.equal(error.code,'task_not_bound')
+ const proposal=await tools.get('browser_task_propose')!.execute({goal:'Synthetic proposal',origins:['https://example.test']},{agent,signal:new AbortController().signal})
+ assert.ok(proposal&&typeof proposal==='object'&&'ok' in proposal)
  for(const dispose of effects.reverse())if(dispose)await dispose()
  assert.equal(tools.size,0);assert.equal(routes.size,0)
- process.stdout.write(JSON.stringify({tools:6,routes:7,plainNode:true,noTasks:true}))
+ process.stdout.write(JSON.stringify({tools:7,routes:7,plainNode:true,noTasks:true}))
 }

@@ -11,7 +11,7 @@ const h:ReactLike['createElement']=(type,props,...children)=>({type,props:props?
 function nodes(value:unknown):Node[]{if(!isRecord(value)||!Array.isArray(value.children)||!isRecord(value.props))return [];const row={type:value.type,props:value.props,children:value.children};return [row,...row.children.flatMap(nodes)]}
 function model(patch:Partial<PanelViewModel>={}):PanelViewModel{return {sessionId:'session-1',supported:true,connected:true,liveAgent:true,agent:{id:'session-1',instance:'agent-a'},task:TASK_VIEW,pages:[{lease:'guest-a',partition:'part-a',sessionId:'session-1',tabId:'tab-synthetic-one',url:'https://example.test/sheet',title:'Sheet',documentToken:'doc-a'}],busy:false,taskForm:{goal:'',origins:'',definitionId:'',workflowRef:''},fileForm:{path:'',kind:'add',unitId:'',legalIdentity:'',firstRow:'2',lastRow:'2'},definitions:[],userInput:'',moreOpen:false,detailsOpen:false,pageDetails:[],errors:{},...patch}}
 function render(patch:Partial<PanelViewModel>={},calls:string[]=[]){
- const a:PanelViewActions={task:op=>{calls.push(op)},stop:()=>{calls.push('stop')},edit(){},cancelEdit(){},reloadDraft(){},toggleMore(){},toggleDetails(){},togglePage(){},changeTask(){},changeFile(){},changeUserInput(){},file(){}}
+ const a:PanelViewActions={task:op=>{calls.push(op)},proposal:op=>{calls.push('proposal-'+op)},stop:()=>{calls.push('stop')},edit(){},cancelEdit(){},reloadDraft(){},toggleMore(){},toggleDetails(){},togglePage(){},changeTask(){},changeFile(){},changeUserInput(){},file(){}}
  return nodes(renderPanelView({h,ui:fixturePanelUi({createElement:h}),t:key=>COPY.en[key]??key,model:model(patch),actions:a}))
 }
 function action(rows:Node[],key:string){const row=rows.find(row=>row.props['data-browser-flow-action']===key);assert.ok(row,`missing ${key}`);return row}
@@ -106,4 +106,38 @@ it('shows Host-provided file targets and explains an unconfirmed local stop',()=
  const paused=render({task,stopped:true,connected:false})
  assert.ok(paused.some(n=>n.children.includes(COPY.en.stoppedLocally)))
  assert.equal(action(paused,'stop-task').props.disabled,false)
+})
+
+it('renders the Agent proposal beside an untouched manual draft and sends only its id',()=>{
+ const proposal:{proposalId:string;goal:string;origins:string[];expiresAt:string;state:'pending'|'confirming'|'failed'}={proposalId:'proposal-00000000-0000-0000-0000-000000000001',goal:'Review the exact page',origins:['https://example.test','https://second.example'],expiresAt:'2026-11-08T12:00:00.000Z',state:'pending'}
+ const calls:string[]=[],rows=render({task:undefined,taskBinding:'absent',taskProposal:proposal,taskForm:{goal:'Manual draft',origins:'https://manual.example',definitionId:'',workflowRef:''}},calls)
+ assert.equal(rows.some(row=>row.props['data-browser-flow-proposal']!==undefined),true)
+ assert.ok(rows.some(row=>row.children.includes('Review the exact page')))
+ assert.ok(rows.some(row=>row.children.includes('https://second.example')))
+ const goal=rows.find(row=>row.props['data-browser-flow-input']==='task-goal')
+ assert.equal(goal?.props.value,'Manual draft')
+ ;(action(rows,'proposal-confirm').props.onClick as () => void)()
+ ;(action(rows,'proposal-dismiss').props.onClick as () => void)()
+ assert.deepEqual(calls,['proposal-confirm','proposal-dismiss'])
+})
+it('disables proposal confirmation and manual creation when the binding read failed',()=>{
+ const proposal:{proposalId:string;goal:string;origins:string[];expiresAt:string;state:'pending'|'confirming'|'failed'}={proposalId:'proposal-00000000-0000-0000-0000-000000000001',goal:'Review',origins:['https://example.test'],expiresAt:'2026-11-08T12:00:00.000Z',state:'pending'}
+ const rows=render({task:undefined,taskBinding:'unavailable',taskProposal:proposal})
+ assert.equal(action(rows,'proposal-confirm').props.disabled,true)
+ assert.equal(action(rows,'task-create').props.disabled,true)
+ assert.ok(rows.some(row=>row.children.includes(COPY.en.taskBindingUnavailable)))
+})
+it('uses the confirming and failed proposal notice instead of claiming nothing was created',()=>{
+ const proposal={proposalId:'proposal-00000000-0000-0000-0000-000000000001',goal:'Review',origins:['https://example.test'],expiresAt:'2026-11-08T12:00:00.000Z'}
+ const confirming=render({task:undefined,taskBinding:'absent',taskProposal:{...proposal,state:'confirming' as const}})
+ assert.ok(confirming.some(row=>row.children.includes(COPY.en.proposalConfirmingNotice)))
+ assert.equal(confirming.some(row=>row.children.includes(COPY.en.proposalNotice)),false)
+ const failed=render({task:undefined,taskBinding:'absent',taskProposal:{...proposal,state:'failed' as const,error:{code:'task_storage_failed',message:'Storage failed'}}})
+ assert.ok(failed.some(row=>row.children.includes(COPY.en.proposalFailedNotice)))
+ assert.equal(failed.some(row=>row.children.includes(COPY.en.proposalNotice)),false)
+})
+it('shows the operation failure message, including a pending creation result',()=>{
+ const rows=render({error:{code:'connection_lost',message:COPY.en.proposalResultPending}})
+ assert.ok(rows.some(row=>row.children.includes(COPY.en.operationFailed)))
+ assert.ok(rows.some(row=>row.children.includes(COPY.en.proposalResultPending)))
 })

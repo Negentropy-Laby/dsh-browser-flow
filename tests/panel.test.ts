@@ -1,3 +1,4 @@
+import {deferred} from './helpers/deferred.ts'
 import {fixturePanelUi} from './helpers/panel-ui.ts'
 import {expectRecord,present,expectString,expectList,expectSized} from './helpers/assertions.ts'
 import { TASK, TASK_VIEW } from './helpers/task-scope.ts'
@@ -313,4 +314,148 @@ it('executes the first Host-bound command without a panel action and preserves t
   assert.equal(executed.filter(source=>source!==PAGE_CODE.identity).length,1)
   assert.equal(browser.calls.some(row=>/authorize|revoke/.test(row.route)),false)
  }finally{browser.restore()}
+})
+
+describe('task proposal confirmation',()=>{
+  it('polls an Agent proposal and confirms by proposal id without a client spec', async () => {
+    const proposal = {
+      proposalId: 'proposal-00000000-0000-0000-0000-000000000001',
+      goal: 'Review the exact page',
+      origins: ['https://example.test'],
+      expiresAt: '2026-11-08T12:00:00.000Z',
+      state: 'pending',
+    }
+    const browser = fakeBrowser({
+      desktop: {protocolVersion: 1},
+      responses: {
+        [ROUTES.poll]: {ok: true, value: {protocolVersion: 5, task: null, taskBinding: 'absent', taskProposal: proposal, commands: [], agent: {id: 'session-1', instance: 'agent-a'}}},
+        [ROUTES.task]: {ok: true, value: TASK_VIEW},
+      },
+    })
+    try {
+      const harness = createReactHarness()
+      const Panel = createPanel({React: harness.React, t, ui: fixturePanelUi(harness.React),runtime:browser.runtime})
+      const props = {sessionId: 'session-1'}
+      harness.render(Panel, props)
+      const cleanups = harness.runEffects()
+      await new Promise<void>(resolve => setTimeout(resolve, 50))
+      const polled = harness.render(Panel, props)
+      assert.ok(find(polled, node => node.children.includes('Review the exact page')), 'the proposal text must be visible')
+      ;(present(find(harness.render(Panel, props), node => node.props['data-browser-flow-action'] === 'proposal-confirm')).props.onClick as () => void)()
+      await new Promise<void>(resolve => setTimeout(resolve, 50))
+      const confirmCall = browser.calls.find(call => call.route === ROUTES.task)
+      assert.notEqual(confirmCall, undefined)
+      assert.equal(confirmCall?.body.proposalId, proposal.proposalId)
+      assert.equal(confirmCall?.body.spec, undefined)
+      assert.equal(confirmCall?.body.taskOperation, 'create')
+      assert.equal(find(harness.render(Panel, props), node => node.children.includes('Review the exact page')), undefined)
+      for (const cleanup of cleanups) cleanup()
+    } finally {
+      browser.restore()
+    }
+  })
+  it('keeps a dismissed proposal hidden when a poll returns its earlier state', async () => {
+    const session = 'session-1'
+    const proposalId = 'proposal-00000000-0000-0000-0000-000000000001'
+    const poll = {ok:true, value:{protocolVersion:5, task:null, taskBinding:'absent', commands:[],
+      agent:{id:session, instance:'a'}, taskProposal:{proposalId, goal:'Review', origins:['https://example.test'],
+        expiresAt:'2026-12-01T00:00:00.000Z', state:'pending'}}}
+    const browser = fakeBrowser({desktop:{protocolVersion:1}, responses:{[ROUTES.poll]:poll}})
+    const dismiss = deferred<unknown>(), stalePoll = deferred<unknown>()
+    try {
+      await browser.runtime.ensureSession(session)
+      assert.equal(browser.runtime.snapshot(session).taskProposal?.proposalId, proposalId)
+      browser.responses.set(ROUTES.task, dismiss.promise)
+      const dismissing = browser.runtime.task(session, 'dismiss-proposal', {proposalId})
+      browser.responses.set(ROUTES.poll, stalePoll.promise)
+      const polling = browser.runtime.ensureSession(session)
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.equal(browser.calls.at(-1)?.route, ROUTES.poll)
+      dismiss.resolve({ok:true, value:{}})
+      assert.equal((await dismissing).ok, true)
+      stalePoll.resolve(poll)
+      await polling
+      assert.equal(browser.runtime.snapshot(session).taskProposal, undefined)
+    } finally {
+      dismiss.resolve({ok:true, value:{}})
+      stalePoll.resolve(poll)
+      browser.restore()
+    }
+  })
+
+  it('recovers a confirmation that never reached the Host through the panel task route', async () => {
+    const session='session-1', oldId='proposal-00000000-0000-0000-0000-000000000001'
+    const pending={proposalId:oldId,goal:'Read',origins:['https://example.test'],expiresAt:'2026-12-01T00:00:00Z',state:'pending'}
+    const browser=fakeBrowser({desktop:{protocolVersion:1},responses:{[ROUTES.poll]:{ok:true,value:{task:null,taskBinding:'absent',taskProposal:pending,commands:[],protocolVersion:5,agent:{id:session,instance:'a'}}}}})
+    try{
+      await browser.runtime.ensureSession(session)
+      browser.responses.set(ROUTES.task,{ok:false,error:{code:'connection_stale',message:'Disconnected'}})
+      assert.equal((await browser.runtime.task(session,'create',{proposalId:oldId})).ok,false)
+      await browser.runtime.ensureSession(session)
+      assert.equal(browser.runtime.snapshot(session).taskProposal?.state,'confirming')
+      const next={...pending,proposalId:'proposal-00000000-0000-0000-0000-000000000002'}
+      browser.responses.set(ROUTES.task,{ok:true,value:{taskBinding:'absent',taskProposal:next}})
+      assert.equal((await browser.runtime.task(session,'check-proposal',{proposalId:oldId})).ok,true)
+      assert.equal(browser.runtime.snapshot(session).taskProposal?.proposalId,next.proposalId)
+      browser.responses.set(ROUTES.task,{ok:true,value:{dismissed:true}})
+      assert.equal((await browser.runtime.task(session,'dismiss-proposal',{proposalId:next.proposalId})).ok,true)
+    }finally{browser.restore()}
+  })
+
+  for (const failureFirst of [false, true]) {
+    it(`reconciles a lost confirmation ${failureFirst ? 'before' : 'after'} the task poll without a stale error`, async () => {
+      const proposal = {
+        proposalId: 'proposal-00000000-0000-0000-0000-000000000001',
+        goal: 'Review the exact page', origins: ['https://example.test'],
+        expiresAt: '2026-11-08T12:00:00.000Z', state: 'pending',
+      }
+      const browser = fakeBrowser({desktop: {protocolVersion: 1}, responses: {
+        [ROUTES.poll]: {ok: true, value: {protocolVersion: 5, task: null, taskBinding: 'absent', taskProposal: proposal, commands: [], agent: {id: 'session-1', instance: 'agent-a'}}},
+      }})
+      const harness = createReactHarness()
+      const Panel = createPanel({React: harness.React, t: key => COPY.en[key] ?? key, ui: fixturePanelUi(harness.React),runtime: browser.runtime})
+      const props = {sessionId: 'session-1'}
+      const flush = () => new Promise<void>(resolve => setImmediate(resolve))
+      const view = () => harness.render(Panel, props)
+      const has = (text: string) => find(view(), node => node.children.includes(text)) !== undefined
+      let cleanups: (() => void)[] = []
+      try {
+        view(); cleanups = harness.runEffects(); await flush()
+        assert.equal(has(COPY.en.proposalNotice), true)
+        const fallback = globalThis.fetch
+        let fail: ((error: Error) => void) | undefined
+        globalThis.fetch = async (input, init) => {
+          if (String(input) === ROUTES.task) return new Promise<Response>((_, reject) => { fail = reject })
+          return fallback(input, init)
+        }
+        ;(present(find(view(), node => node.props['data-browser-flow-action'] === 'proposal-confirm')).props.onClick as () => void)()
+        await flush()
+        assert.equal(has(COPY.en.proposalNotice), false, 'an admitted confirmation has an unknown result until the Host answers')
+        assert.equal(has(COPY.en.proposalConfirmingNotice), true)
+        assert.ok(fail)
+        // A pending poll may have started before the confirmation reached the Host.
+        await browser.runtime.refresh(); await flush()
+        assert.equal(has(COPY.en.proposalNotice), false)
+        if (failureFirst) {
+          fail(new Error('connection closed after sending'))
+          await flush()
+          assert.equal(has(COPY.en.proposalResultPending), true, 'the unknown result must first be visible')
+          const create = present(find(view(), node => node.props['data-browser-flow-action'] === 'task-create'))
+          assert.equal(create.props.disabled, true, 'manual creation must wait for the outstanding result')
+        }
+        browser.responses.set(ROUTES.poll, {ok: true, value: {protocolVersion: 5, task: TASK_VIEW, taskBinding: 'bound', taskProposal: null, commands: [], agent: {id: 'session-1', instance: 'agent-a'}}})
+        await browser.runtime.refresh(); await flush()
+        // Deliberately do not render between the poll and the late request result.
+        if (!failureFirst) { fail(new Error('late connection loss')); await flush() }
+        assert.equal(has(TASK_VIEW.goal), true)
+        assert.equal(has(COPY.en.proposalResultPending), false)
+        assert.equal(has(COPY.en.operationFailed), false)
+        assert.equal(find(view(), node => node.props['data-browser-flow-proposal'] !== undefined), undefined)
+      } finally {
+        for (const cleanup of cleanups) cleanup()
+        browser.restore()
+      }
+    })
+  }
+
 })

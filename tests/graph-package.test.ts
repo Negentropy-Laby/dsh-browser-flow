@@ -15,7 +15,7 @@ it('pairs the native artifact with its source identity and removes build-machine
  assert.equal(manifest.goVersion,'go1.26.5');assert.equal(manifest.protocolVersion,2)
  for(const path of [root,homedir()] as const)assert.ok(!bytes.includes(Buffer.from(path)),'native binary contains a build-machine path')
 })
-it('packs and installs without task data and loads six tools/seven routes under plain Node',{skip:!process.env.npm_execpath?'run via npm so its CLI is explicitly available':false},()=>{
+it('packs and installs without task data and loads seven tools/seven routes under plain Node',{skip:!process.env.npm_execpath?'run via npm so its CLI is explicitly available':false},()=>{
  const scratch=mkdtempSync(join(tmpdir(),'bf-packed-graph-'))
  try{
   const npm=(args:string[])=>{const result=spawnSync(process.execPath,[process.env.npm_execpath!,...args],{cwd:root,encoding:'utf8',timeout:60000});assert.equal(result.error,undefined);assert.equal(result.status,0,result.stderr);return result.stdout}
@@ -23,7 +23,7 @@ it('packs and installs without task data and loads six tools/seven routes under 
   assert.ok(packed.files.some((row:{path:string})=>row.path==='lib/host/index.js'))
   assert.ok(packed.files.some((row:{path:string})=>row.path==='lib/native/win32-x64/browser-flow-graph.exe'))
   assert.ok(packed.files.some((row:{path:string})=>row.path==='native/graph-core/GO-LICENSE'))
-  for(const name of ['lib/page-programs.d.ts','LICENSE','NOTICE','native/graph-core/extraction.json','docs/workflow.md','docs/local-tasks.md','docs/graph-kernel.md','docs/upgrade-v3.md','docs/upgrade-guide/v0.1.0/simplification/guide.md'])assert.ok(packed.files.some((row:{path:string})=>row.path===name),name)
+  for(const name of ['lib/page-programs.d.ts','LICENSE','NOTICE','native/graph-core/extraction.json','docs/workflow.md','docs/local-tasks.md','docs/graph-kernel.md','docs/upgrade-v3.md','docs/upgrade-guide/v0.1.0/simplification/guide.md','docs/upgrade-guide/v0.1.0/task-proposal/guide.md','docs/upgrade-guide/v0.1.0/task-proposal/guide.zh.md'])assert.ok(packed.files.some((row:{path:string})=>row.path===name),name)
   for(const row of packed.files)assert.ok(!/^(src|scripts|tests|tasks|\.cache|\.evidence|docs\/qualification)\//.test(row.path)&&row.path!=='docs/testing.md'&&row.path!=='lib/page-programs.json'&&!/(^|\/)\.env/.test(row.path),row.path)
   writeFileSync(join(scratch,'package.json'),'{"private":true,"type":"module"}\n')
   npm(['install','--prefix',scratch,'--omit=dev','--ignore-scripts','--no-audit','--no-fund',join(scratch,packed.filename)])

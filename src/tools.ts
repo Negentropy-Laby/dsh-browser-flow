@@ -3,6 +3,7 @@ export type { ToolExec } from './index.ts'
 /** Tools forward opaque result objects; each owning service retains its richer result type. */
 export type ToolService = Pick<BrowserFlowService,'resolveCaller'> & Partial<Pick<BrowserFlowService,'annotate'>> & {
  listTabs(...args:Parameters<BrowserFlowService['listTabs']>):import('./protocol.ts').Result<object>
+ proposeTask(...args:Parameters<BrowserFlowService['proposeTask']>):ReturnType<BrowserFlowService['proposeTask']>
  observe(...args:Parameters<BrowserFlowService['observe']>):Promise<import('./protocol.ts').Result<object>>
  find(...args:Parameters<BrowserFlowService['find']>):Promise<import('./protocol.ts').Result<object>>
  act(...args:Parameters<BrowserFlowService['act']>):Promise<import('./protocol.ts').Result<object>>
@@ -13,7 +14,7 @@ export type ToolService = Pick<BrowserFlowService,'resolveCaller'> & Partial<Pic
 export type ToolDefinition = ReturnType<typeof createTools>[number]
 
 /**
- * The six model-facing tools.
+ * The seven model-facing tools.
  *
  * Each tool is a thin, total adapter: it validates the model's arguments at the
  * JSON boundary, resolves the caller's live Agent and its control lease through
@@ -61,6 +62,7 @@ export function createTools(service: ToolService, config: import('./config.ts').
     actTool(service),
     waitTool(service, config),
     releaseTool(service),
+    proposeTaskTool(service),
   ]
   return definitions.map(definition=>{
     const execute=definition.execute
@@ -313,6 +315,34 @@ function waitTool(service: ToolService, config: import('./config.ts').BrowserFlo
         documentToken, elementRef, condition, timeoutMs,
         ...(args.text === undefined ? {} : { text: args.text }),
       }, exec.signal)
+    },
+  }
+}
+
+/** @param {ToolService} service - Host service. @returns {object} `browser_task_propose`. */
+function proposeTaskTool(service: ToolService) {
+  return {
+    name: 'browser_task_propose',
+    description: 'Offer a task to the user in Browser Flow. The panel shows the goal and origins for confirmation before creating the task. '
+      + 'If the proposal expires or is dismissed, wait for the user to ask again. '+LOG_NOTICE,
+    parameters: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', minLength: 1, maxLength: 2000, description: 'The task goal shown verbatim to the user.' },
+        origins: {
+          type: 'array', minItems: 1, maxItems: 16, uniqueItems: true,
+          items: { type: 'string', maxLength: 512 },
+          description: 'One to sixteen exact HTTP(S) origins, without path, query, credentials or wildcards.',
+        },
+      },
+      required: ['goal', 'origins'],
+      additionalProperties: false,
+    },
+    output: outputOf('browser_task_propose'),
+    async execute(args: Record<string, unknown>, exec: ToolExec) {
+      const resolved = service.resolveCaller(exec)
+      if (!resolved.ok) return resolved
+      return service.proposeTask(resolved.value, args, exec.signal)
     },
   }
 }

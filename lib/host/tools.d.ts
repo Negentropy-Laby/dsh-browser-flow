@@ -3,6 +3,7 @@ export type { ToolExec } from './index.ts';
 /** Tools forward opaque result objects; each owning service retains its richer result type. */
 export type ToolService = Pick<BrowserFlowService, 'resolveCaller'> & Partial<Pick<BrowserFlowService, 'annotate'>> & {
     listTabs(...args: Parameters<BrowserFlowService['listTabs']>): import('./protocol.ts').Result<object>;
+    proposeTask(...args: Parameters<BrowserFlowService['proposeTask']>): ReturnType<BrowserFlowService['proposeTask']>;
     observe(...args: Parameters<BrowserFlowService['observe']>): Promise<import('./protocol.ts').Result<object>>;
     find(...args: Parameters<BrowserFlowService['find']>): Promise<import('./protocol.ts').Result<object>>;
     act(...args: Parameters<BrowserFlowService['act']>): Promise<import('./protocol.ts').Result<object>>;
@@ -390,6 +391,47 @@ export declare function createTools(service: ToolService, config: import('./conf
             };
             timeoutMs: {
                 type: string;
+                description: string;
+            };
+        };
+        required: string[];
+        additionalProperties: boolean;
+    };
+    output: {
+        schema: {
+            type: string;
+            additionalProperties: boolean;
+        };
+        render: (_args: object, value: unknown) => {
+            type: string;
+            text: string;
+        }[];
+        presentationMeta: (_args: object, value: unknown) => {
+            tool: string;
+        };
+    };
+} | {
+    execute(args: Record<string, unknown>, exec: ToolExec): Promise<import("./protocol.ts").Result<object>>;
+    name: string;
+    description: string;
+    parameters: {
+        type: string;
+        properties: {
+            goal: {
+                type: string;
+                minLength: number;
+                maxLength: number;
+                description: string;
+            };
+            origins: {
+                type: string;
+                minItems: number;
+                maxItems: number;
+                uniqueItems: boolean;
+                items: {
+                    type: string;
+                    maxLength: number;
+                };
                 description: string;
             };
         };

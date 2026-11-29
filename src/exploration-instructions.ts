@@ -1,5 +1,5 @@
 /** Portable Agent guidance. All site knowledge must come from current observations. */
-export const EXPLORATION_GUIDE = `Use ARTEX semantics with the existing six tools.
+export const EXPLORATION_GUIDE = `Use ARTEX semantics with the existing browser tools.
 
 Browser Flow is enabled by the plugin lifecycle. Browser and per-page approval are never prerequisites. Its background runtime discovers only pages carrying this Session's identity. Read browser_tabs when several pages are available, then browser_observe(view=page,pageId=<listed pageId>) to select the target automatically. Reobserve after navigation, reconnection or releasing a binding; never replay a page mutation. A generic task with no origins restriction can use this Session's HTTP(S) pages; explicit task scope and trusted adapter restrictions still apply.
 

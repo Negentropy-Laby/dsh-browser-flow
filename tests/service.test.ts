@@ -114,10 +114,10 @@ describe('plugin identity', () => {
     assert.deepEqual(inject, ['tools', 'agents'])
   })
 
-  it('registers exactly the six tools', async () => {
+  it('registers exactly the seven tools', async () => {
     const { tools } = await connected()
     assert.deepEqual([...tools.keys()].sort(), [
-      'browser_act', 'browser_find', 'browser_observe', 'browser_release', 'browser_tabs', 'browser_wait',
+      'browser_act', 'browser_find', 'browser_observe', 'browser_release', 'browser_tabs', 'browser_task_propose', 'browser_wait',
     ])
   })
 
@@ -134,11 +134,11 @@ describe('plugin identity', () => {
   it('defers the panel channel until the connection service exists', () => {
     // In the real Host composition the connection service mounts after this
     // plugin, so registration must be deferred rather than dropped. A context
-    // with no connection keeps the six tools and leaves the channel pending.
+    // with no connection keeps the seven tools and leaves the channel pending.
     const fake = host({ connection: false })
     const service = new BrowserFlowService(hostPort(fake.ctx), resolveConfig({}))
     service.start()
-    assert.equal(fake.tools.size, 6)
+    assert.equal(fake.tools.size, 7)
     assert.equal(fake.routes.size, 0)
     assert.equal(fake.ctx.pendingInjections.length, 2)
     assert.deepEqual(fake.ctx.pendingInjections.map(row=>row.deps), [['connection'],['subprocess']])
@@ -428,7 +428,7 @@ describe('plugin apply', () => {
   it('validates config at load and registers tools through ctx.effect cleanup', async () => {
     const fake = host()
     await apply(hostPort(fake.ctx), { observeMaxChars: 900 })
-    assert.equal(fake.tools.size, 6)
+    assert.equal(fake.tools.size, 7)
     assert.equal(fake.ctx.effects.length, 1)
     const dispose=fake.ctx.effects[0];assert.ok(typeof dispose==='function');await dispose()
     assert.equal(fake.tools.size, 0, 'cleanup must unregister every tool')

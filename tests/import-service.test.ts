@@ -46,7 +46,7 @@ async function setup(t:import('node:test').TestContext){
   return {root,path,service,agent,agents,caller,binding,fileInput,taskInput,prepared,fileGrantId,evidence,pageCall}
 }
 
-describe('scoped file import through six tools and the existing routes',()=>{
+describe('scoped file import through seven tools and the existing routes',()=>{
   it('requires explicit file confirmation independently of automatic page binding and rejects v1 polling',async t=>{
     const env=await setup(t)
     const old=await env.service.handlePoll(json({...env.binding,pages:[],protocolVersion:1}));assert.equal(old.status,400)

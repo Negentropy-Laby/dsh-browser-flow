@@ -223,7 +223,7 @@ describe('package manifest and profile patch', () => {
   it('inserts a bare package-name row with validated config', () => {
     assert.ok(patch.includes('name: "@negentropy/dsh-browser-flow"'))
     assert.ok(patch.includes('id: browser-flow'))
-    for (const field of ['commandBudgetMs', 'observeMaxChars', 'observeMaxNodes', 'findMaxMatches', 'waitMaxMs', 'queueLimit', 'pollWaitMs', 'connectionIdleMs'] as const) {
+    for (const field of ['commandBudgetMs', 'observeMaxChars', 'observeMaxNodes', 'findMaxMatches', 'waitMaxMs', 'queueLimit', 'pollWaitMs', 'connectionIdleMs', 'taskProposalTtlMs', 'taskProposalLimit'] as const) {
       assert.ok(patch.includes(`${field}:`), `patch must set ${field}`)
     }
   })

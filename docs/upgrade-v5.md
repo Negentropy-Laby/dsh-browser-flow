@@ -54,3 +54,9 @@ environment. See [testing](testing.md), [workflow](workflow.md) and the
 ### Exploration journals
 
 New generic tasks use generation 3. Supply goal_ids from list_goals on every add_intent item. Open existing generation 2 tasks with their original direction format. Generation 1 local workflows retain their recorded behavior. An older Host cannot write generation 3 journals. Reload the matched Host and Client.
+
+## Agent-proposed tasks
+
+Reload both Host and Client to use the seventh tool, `browser_task_propose`. In a Session without a task, the Agent can propose a goal and exact origins. The user can confirm or dismiss the proposal in the panel. Confirmation creates the task from the stored specification. The first explicit page read uses the existing automatic binding. See the [task proposal guide](upgrade-guide/v0.1.0/task-proposal/guide.md).
+
+If a confirmation response is lost, choose **Check creation result** in the panel. A pending proposal receives a fresh identity so that an earlier delayed request cannot create the task. A completed confirmation opens the current revision of the Session's task.

@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict'
+import {existsSync} from 'node:fs'
+import {mkdtemp, readdir, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join, dirname} from 'node:path'
+import {it} from 'node:test'
+import {BrowserFlowService} from '../src/index.ts'
+import {resolveConfig} from '../src/config.ts'
+import type {TaskProposalAccepted} from '../src/task-proposal.ts'
+import type {BindingRead} from '../src/task-store.ts'
+import {hostPort} from './helpers/ports.ts'
+
+async function fixture(t: import('node:test').TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'bf-proposal-service-'))
+  const agent = {id: 'session-1', session: {id: 'session-1'}}
+  const agents = new Map([[agent.id, agent]])
+  const tools = new Map<string, import('../src/tools.ts').ToolDefinition>()
+  const ctx = hostPort({
+    profileContext: {name: 'test', home: join(root, 'home')},
+    agents: {get: (id: string) => agents.get(id)},
+    tools: {register(definition: import('../src/tools.ts').ToolDefinition) {
+      tools.set(definition.name, definition)
+      return () => tools.delete(definition.name)
+    }},
+    logger: {info() {}, warn() {}, error() {}},
+  })
+  const service = new BrowserFlowService(ctx, resolveConfig({localTasksDir: join(root, 'tasks')}))
+  service.start()
+  t.after(async () => { await service.close(); await rm(root, {recursive: true, force: true}) })
+  return {root, agent, agents, tools, service}
+}
+
+function request(route: string, body: object) {
+  return new Request('http://127.0.0.1:62231' + route, {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({protocolVersion: 5, ...body}),
+  })
+}
+
+function pauseBinding(service: BrowserFlowService) {
+  const original = service.tasks.readBinding.bind(service.tasks)
+  let finish: ((value: BindingRead) => void) | undefined
+  service.tasks.readBinding = () => new Promise<BindingRead>(resolve => { finish = resolve })
+  return {
+    release() { finish?.({kind: 'absent'}) },
+    restore() { service.tasks.readBinding = original },
+  }
+}
+
+it('proposes without task storage writes, polls the proposal, then creates only after panel confirmation', async t => {
+  const {root, agent, tools, service} = await fixture(t)
+  const propose = tools.get('browser_task_propose')
+  assert.ok(propose)
+  const proposed = await propose.execute(
+    {goal: 'Read the acceptance page', origins: ['https://example.test']},
+    {agent, signal: new AbortController().signal},
+  ) as {ok: boolean; value?: TaskProposalAccepted; error?: {code: string}}
+  assert.equal(proposed.ok, true, JSON.stringify(proposed))
+  if (!proposed.ok || !proposed.value) return
+  assert.equal(proposed.value.status, 'awaiting_user_confirmation')
+  assert.equal(existsSync(join(root, 'tasks')), false)
+  assert.deepEqual(await service.tasks.readBinding('session-1'), {kind: 'absent'})
+
+  const hello = await service.handleHello(request('/api/browser-flow/hello', {
+    kind: 'hello', connectionGeneration: 1, sessionId: 'session-1',
+    panel: {instanceId: 'panel-1', pages: [{lease: 'guest-1', partition: 'part-1', url: 'https://example.test/a', documentToken: 'doc-1', tabId: 'tab-1'}]},
+  }))
+  assert.equal(hello.status, 200)
+  const polled = await service.handlePoll(request('/api/browser-flow/poll', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+    pages: [{lease: 'guest-1', partition: 'part-1', url: 'https://example.test/a', documentToken: 'doc-1', tabId: 'tab-1'}],
+  }))
+  const polledBody = await polled.json() as {ok: boolean; value: {taskBinding: string; taskProposal: {proposalId: string; goal: string} | null}}
+  assert.equal(polled.status, 200)
+  assert.equal(polledBody.value.taskBinding, 'absent')
+  assert.equal(polledBody.value.taskProposal?.goal, 'Read the acceptance page')
+  assert.equal(existsSync(join(root, 'tasks')), false)
+
+  const tampered = await service.handleTask(request('/api/browser-flow/task', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+    taskOperation: 'create', proposalId: proposed.value.proposalId,
+    spec: {goal: 'Modified by the client', origins: ['https://evil.example']},
+  }))
+  assert.equal(tampered.status, 400)
+  assert.equal(existsSync(join(root, 'tasks')), false)
+
+  const [confirmed, concurrent] = await Promise.all([
+    service.handleTask(request('/api/browser-flow/task', {
+      instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+      taskOperation: 'create', proposalId: proposed.value.proposalId,
+    })),
+    service.handleTask(request('/api/browser-flow/task', {
+      instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+      taskOperation: 'create', proposalId: proposed.value.proposalId,
+    })),
+  ])
+  const confirmedBody = await confirmed.json() as {ok: boolean; value: {goal: string; task: {ownerSessionId: string; taskId: string}}}
+  const concurrentBody = await concurrent.json() as {ok: boolean; value: {task: {taskId: string}}}
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmedBody))
+  assert.equal(concurrent.status, 200, JSON.stringify(concurrentBody))
+  assert.equal(confirmedBody.ok, true)
+  assert.equal(confirmedBody.value.goal, 'Read the acceptance page')
+  assert.equal(confirmedBody.value.task.ownerSessionId, 'session-1')
+  assert.equal(concurrentBody.value.task.taskId, confirmedBody.value.task.taskId)
+  const current=service.tasks.current('session-1')
+  assert.ok(current)
+  const taskDir=service.tasks.openTask(current).dir
+  assert.equal(existsSync(join(taskDir,'manifest.json')),true)
+  assert.equal(existsSync(join(taskDir,'basic_law_index','events.jsonl')),true)
+  assert.equal((await readdir(dirname(taskDir))).filter(name=>name.startsWith('task-')).length,1)
+  assert.equal((await readdir(join(service.tasks.runtime!,'registry'))).filter(name=>name.endsWith('.json')).length,1)
+  assert.deepEqual(await service.tasks.readBinding('session-1').then(result => result.kind), 'bound')
+
+  const retry = await service.handleTask(request('/api/browser-flow/task', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+    taskOperation: 'create', proposalId: proposed.value.proposalId,
+  }))
+  const retryBody = await retry.json() as {ok: boolean; value: {task: {taskId: string}}}
+  assert.equal(retry.status, 200)
+  assert.equal(retryBody.value.task.taskId, confirmedBody.value.task.taskId)
+
+  const afterPoll = await service.handlePoll(request('/api/browser-flow/poll', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+    pages: [{lease: 'guest-1', partition: 'part-1', url: 'https://example.test/a', documentToken: 'doc-1', tabId: 'tab-1'}],
+  }))
+  const afterBody = await afterPoll.json() as {value: {taskBinding: string; taskProposal: unknown; binding: unknown}}
+  assert.equal(afterBody.value.taskBinding, 'bound')
+  assert.equal(afterBody.value.taskProposal, null)
+  assert.equal(afterBody.value.binding, null)
+
+  const duplicate = await propose.execute(
+    {goal: 'Another task', origins: ['https://example.test']},
+    {agent, signal: new AbortController().signal},
+  )
+  assert.equal(duplicate.ok, false)
+  if (!duplicate.ok) assert.equal(duplicate.error.code, 'task_bound')
+})
+
+it('dismisses a proposal without creating a task', async t => {
+  const {root, agent, tools, service} = await fixture(t)
+  const proposed = await tools.get('browser_task_propose')!.execute(
+    {goal: 'Dismiss me', origins: ['https://example.test']},
+    {agent, signal: new AbortController().signal},
+  ) as {ok: boolean; value?: TaskProposalAccepted; error?: {code: string}}
+  assert.equal(proposed.ok, true)
+  if (!proposed.ok || !proposed.value) return
+  await service.handleHello(request('/api/browser-flow/hello', {
+    kind: 'hello', connectionGeneration: 1, sessionId: 'session-1',
+    panel: {instanceId: 'panel-1', pages: []},
+  }))
+  const dismissed = await service.handleTask(request('/api/browser-flow/task', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+    taskOperation: 'dismiss-proposal', proposalId: proposed.value?.proposalId,
+  }))
+  assert.equal(dismissed.status, 200)
+  assert.equal(existsSync(join(root, 'tasks')), false)
+  assert.equal(await service.tasks.readBinding('session-1').then(result => result.kind), 'absent')
+})
+
+it('rechecks the live Agent and panel generation after the binding read', async t => {
+  const {root, agent, agents, tools, service} = await fixture(t)
+  const proposed = await tools.get('browser_task_propose')!.execute(
+    {goal: 'Identity check', origins: ['https://example.test']},
+    {agent, signal: new AbortController().signal},
+  ) as {ok: boolean; value?: TaskProposalAccepted}
+  assert.equal(proposed.ok, true)
+  if (!proposed.ok || !proposed.value) return
+  await service.handleHello(request('/api/browser-flow/hello', {
+    kind: 'hello', connectionGeneration: 1, sessionId: 'session-1',
+    panel: {instanceId: 'panel-1', pages: []},
+  }))
+  const paused = pauseBinding(service)
+  t.after(paused.restore)
+  const pending = service.handleTask(request('/api/browser-flow/task', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+    taskOperation: 'create', proposalId: proposed.value.proposalId,
+  }))
+  await new Promise<void>(resolve => setImmediate(resolve))
+  agents.set('session-1', {id: 'session-1', session: {id: 'session-1'}})
+  paused.release()
+  const replaced = await pending
+  const body = await replaced.json() as {ok: boolean; error: {code: string}}
+  assert.equal(replaced.status, 409)
+  assert.equal(body.error.code, 'agent_replaced')
+  assert.equal(existsSync(join(root, 'tasks')), false)
+
+  const later = await service.handleHello(request('/api/browser-flow/hello', {
+    kind: 'hello', connectionGeneration: 2, sessionId: 'session-1',
+    panel: {instanceId: 'panel-1', pages: []},
+  }))
+  assert.equal(later.status, 200)
+  const stale = await service.handleTask(request('/api/browser-flow/task', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+    taskOperation: 'create', proposalId: proposed.value.proposalId,
+  }))
+  const staleBody = await stale.json() as {ok: boolean; error: {code: string}}
+  assert.equal(stale.status, 409)
+  assert.equal(staleBody.error.code, 'connection_stale')
+  assert.equal(existsSync(join(root, 'tasks')), false)
+})
+
+it('rejects a confirmation whose panel generation changed during the binding read', async t => {
+  const {root, agent, tools, service} = await fixture(t)
+  const proposed = await tools.get('browser_task_propose')!.execute(
+    {goal: 'Generation check', origins: ['https://example.test']},
+    {agent, signal: new AbortController().signal},
+  ) as {ok: boolean; value?: TaskProposalAccepted}
+  assert.equal(proposed.ok, true)
+  if (!proposed.ok || !proposed.value) return
+  await service.handleHello(request('/api/browser-flow/hello', {
+    kind: 'hello', connectionGeneration: 1, sessionId: 'session-1',
+    panel: {instanceId: 'panel-1', pages: []},
+  }))
+  const paused = pauseBinding(service)
+  t.after(paused.restore)
+  const pending = service.handleTask(request('/api/browser-flow/task', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+    taskOperation: 'create', proposalId: proposed.value.proposalId,
+  }))
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal((await service.handleHello(request('/api/browser-flow/hello', {
+    kind: 'hello', connectionGeneration: 2, sessionId: 'session-1',
+    panel: {instanceId: 'panel-1', pages: []},
+  }))).status, 200)
+  paused.release()
+  const response = await pending
+  const body = await response.json() as {error: {code: string}}
+  assert.equal(response.status, 409)
+  assert.equal(body.error.code, 'connection_stale')
+  assert.equal(existsSync(join(root, 'tasks')), false)
+})
+
+it('drains a pending proposal and clears it before unload resolves', async t => {
+  const {root, agent, tools, service} = await fixture(t)
+  const paused = pauseBinding(service)
+  t.after(paused.restore)
+  const propose = tools.get('browser_task_propose')!
+  const pending = propose.execute(
+    {goal: 'Unload race', origins: ['https://example.test']},
+    {agent, signal: new AbortController().signal},
+  ) as Promise<{ok: boolean; error?: {code: string}}>
+  await new Promise<void>(resolve => setImmediate(resolve))
+  const closing = service.close()
+  paused.release()
+  const result = await pending
+  await closing
+  assert.equal(result.ok, false)
+  assert.equal(result.error?.code, 'connection_stale')
+  assert.equal(existsSync(join(root, 'tasks')), false)
+  const after = await propose.execute(
+    {goal: 'After unload', origins: ['https://example.test']},
+    {agent, signal: new AbortController().signal},
+  ) as {ok: boolean; error?: {code: string}}
+  assert.equal(after.ok, false)
+  assert.equal(after.error?.code, 'connection_stale')
+})
+
+
+it('polls the current Agent proposal after a binding read spans replacement', async t => {
+  const {agent, agents, service} = await fixture(t)
+  const old = service.proposals.propose(agent.id, service.tokenOf(agent), {goal: 'Old', origins: ['https://example.test']})
+  assert.ok(old.ok)
+  const paused = pauseBinding(service)
+  t.after(paused.restore)
+  const pending = service.handlePoll(request('/api/browser-flow/poll', {
+    instanceId: 'panel-1', connectionGeneration: 1, sessionId: agent.id, pages: [],
+  }))
+  await new Promise<void>(resolve => setImmediate(resolve))
+  const replacement = {id: agent.id, session: {id: agent.id}}
+  agents.set(agent.id, replacement)
+  const fresh = service.proposals.propose(agent.id, service.tokenOf(replacement), {goal: 'New Agent proposal', origins: ['https://example.test']})
+  assert.ok(fresh.ok)
+  paused.release()
+  const response = await pending
+  assert.equal(response.status, 200)
+  const body = await response.json() as {value: {taskProposal: {proposalId: string}}}
+  assert.equal(body.value.taskProposal.proposalId, fresh.value.proposalId)
+  assert.equal(service.proposals.view(agent.id, service.tokenOf(replacement))?.proposalId, fresh.value.proposalId)
+})
+
+async function proposalPanel(t: import('node:test').TestContext) {
+  const env = await fixture(t)
+  const {agent, tools, service} = env
+  const tool = tools.get('browser_task_propose')!
+  const panel = {instanceId:'panel-1', connectionGeneration:1, sessionId:agent.id}
+  const hello = await service.handleHello(request('/api/browser-flow/hello', {
+    ...panel, kind:'hello', panel:{instanceId:panel.instanceId,pages:[]},
+  }))
+  assert.equal(hello.status, 200)
+  const post = async (taskOperation:string, fields:Record<string,unknown>) =>
+    (await service.handleTask(request('/api/browser-flow/task',{...panel,taskOperation,...fields}))).json()
+  const propose = (goal:string, signal=new AbortController().signal) => tool.execute({goal,origins:['https://example.test']},{agent,signal})
+  return {...env,post,propose}
+}
+
+it('cancels a model proposal while reading the binding and admits the next request', async t => {
+  const {service,propose} = await proposalPanel(t)
+  const gate = pauseBinding(service), stop = new AbortController()
+  const first = propose('Obsolete request',stop.signal)
+  await new Promise<void>(resolve=>setImmediate(resolve))
+  stop.abort(); gate.release();gate.restore()
+  assert.equal((await first).ok,false)
+  assert.equal((await propose('Current request')).ok,true)
+})
+
+it('reconciliation fences a late create and returns the revised task on retry', async t => {
+  const {post,propose,service} = await proposalPanel(t)
+  const reply = await propose('Review task')
+  assert.ok(reply.ok)
+  const original = (reply.value as TaskProposalAccepted).proposalId
+  const reconciled = await post('check-proposal',{proposalId:original})
+  assert.ok(reconciled.ok,JSON.stringify(reconciled))
+  const proposalId = reconciled.value.taskProposal.proposalId
+  assert.notEqual(proposalId,original)
+  assert.equal((await post('create',{proposalId:original})).ok,false)
+  const created = await post('create',{proposalId})
+  assert.ok(created.ok)
+  const access = service.tasks.current('session-1')!
+  await service.tasks.revise(access,{goal:'Updated task'})
+  const retry = await post('create',{proposalId})
+  assert.ok(retry.ok,JSON.stringify(retry))
+  assert.equal(retry.value.goal,'Updated task')
+  assert.equal(retry.value.task.taskId,created.value.task.taskId)
+})

@@ -51,6 +51,7 @@ export type ResolvedCaller = {
 };
 export type ControlStore = ReturnType<typeof createControlState>;
 import { TaskStore } from './task-store.ts';
+import { TaskProposalStore, type TaskProposalAccepted } from './task-proposal.ts';
 import { Config } from './config.ts';
 import { failure } from './protocol.ts';
 import { GenericFiles } from './generic-files.ts';
@@ -70,6 +71,7 @@ export declare class BrowserFlowService {
     ctx: HostContext;
     config: import("./config.ts").BrowserFlowConfig;
     tasks: TaskStore;
+    proposals: TaskProposalStore;
     importFiles: ImportFiles;
     genericFiles: GenericFiles;
     private fileGrants;
@@ -132,6 +134,41 @@ export declare class BrowserFlowService {
             agentInstanceToken: string;
         };
     };
+    /**
+     * Propose a task for explicit user confirmation in the panel.
+     *
+     * This only reads a durable binding and stores an in-memory proposal. It
+     * never creates a task, writes a journal, or grants page control.
+     * @param caller - exact live caller.
+     * @param input - model-supplied goal and origins.
+     * @returns Proposal identity, or a named refusal.
+     */
+    proposeTask(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted>>;
+    /**
+     * Admitted proposal work, drained by shutdown, that rechecks both the live
+     * Agent and unload state after the binding read before touching memory.
+     * @param caller - exact live caller.
+     * @param input - model-supplied goal and origins.
+     * @returns Proposal identity, or a named refusal.
+     */
+    private proposeOwned;
+    /**
+     * Confirm one panel-visible proposal using its original stored text.
+     * @param sessionId - current panel Session.
+     * @param agentToken - exact live Agent token.
+     * @param proposalId - proposal selected in the panel.
+     * @returns Task capability created exactly once, or a refusal.
+     */
+    confirmTaskProposal(sessionId: string, agentToken: string, proposalId: string): Promise<Result<import('./task-store.ts').TaskAccess>>;
+    /**
+     * Dismiss one pending proposal without changing a task or page grant.
+     * @param sessionId - current panel Session.
+     * @param proposalId - proposal selected in the panel.
+     * @returns Dismissal receipt, or a refusal.
+     */
+    dismissTaskProposal(sessionId: string, proposalId: string): Result<{
+        dismissed: true;
+    }>;
     /** @param {ResolvedCaller} caller - exact live caller. @param {boolean} [write] - page mutation or file grant. @returns {import('./task-store.ts').TaskAccess} current task capability. */
     taskOf(caller: ResolvedCaller, write?: boolean): import('./task-store.ts').TaskAccess;
     /** @param {unknown} error - expected task failure or unexpected defect. @returns {ReturnType<typeof failure>} sanitized failure. */
@@ -921,7 +958,7 @@ export declare class BrowserFlowService {
         };
     };
     /**
-     * Register the panel routes and the six tools.
+     * Register the panel routes and the seven tools.
      *
      * The routes are registered through `ctx.inject(['connection'], ...)`, not a
      * synchronous `ctx.get('connection')`: in the real Host composition the

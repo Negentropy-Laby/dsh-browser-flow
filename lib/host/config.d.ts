@@ -20,6 +20,10 @@ export type BrowserFlowConfig = {
     graphMinGroup: number;
     localTasksDir: string;
     importEvidenceDir: string;
+    /** Lifetime of one in-memory Agent task proposal. */
+    taskProposalTtlMs: number;
+    /** Maximum retained proposal and proposal-result records across Sessions. */
+    taskProposalLimit: number;
 };
 /** Defaults applied when a field is omitted. @type {Readonly<BrowserFlowConfig>} */
 export declare const DEFAULTS: Readonly<BrowserFlowConfig>;

@@ -1,6 +1,6 @@
 import { qualificationTarget } from './helpers/harness-target.ts'
 import {nativeToolPump} from './helpers/native-tool-pump.ts'
-/** Native Chromium qualification through the six-tool service; separate from autonomous Agent acceptance. */
+/** Native Chromium qualification through the seven-tool service; separate from autonomous Agent acceptance. */
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {mkdtemp,readFile,writeFile} from 'node:fs/promises'
@@ -26,7 +26,7 @@ let fixtureId:number|undefined,otherId:number|undefined
 const server=createServer((_request,response)=>{response.setHeader('Content-Type','text/html; charset=utf-8');response.end(`<!doctype html><html><body><section role="region" aria-label="Result"><h1>Neutral fixture</h1><input type="file" aria-label="Source"><table><tr><th>Key</th><th>Value</th></tr>${Array.from({length:40},(_,i)=>'<tr><td>'+i+'</td><td>中文 '+i+'</td></tr>').join('')}</table><output></output></section><script>globalThis.fixture={input:0,change:0};document.querySelector('input').addEventListener('input',()=>fixture.input++);document.querySelector('input').addEventListener('change',async e=>{fixture.change++;const file=e.target.files[0];fixture.name=file.name;fixture.content=await file.text();document.querySelector('output').textContent='Received '+file.name})</script></body></html>`)})
 await new Promise<void>(resolve=>{server.listen(0,'127.0.0.1',resolve)})
 const address=server.address();assert.ok(address&&typeof address==='object');const origin='http://127.0.0.1:'+address.port
-const receipt:Record<string,unknown>={recordedAt:new Date().toISOString(),surface:'native owned Electron BrowserWindow; actual shipped page programs and six-tool service; not a normal Agent turn',target:target.commit,harnessVersion:target.version,electron:identity.electron,cases}
+const receipt:Record<string,unknown>={recordedAt:new Date().toISOString(),surface:'native owned Electron BrowserWindow; actual shipped page programs and seven-tool service; not a normal Agent turn',target:target.commit,harnessVersion:target.version,electron:identity.electron,cases}
 try{
  fixtureId=expectNumber(await inspector.evaluate(`(async()=>{const w=new (${req}.BrowserWindow)({show:false,webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true}});await w.loadURL(${JSON.stringify(origin+'/route-'+randomUUID())});return w.webContents.id})()`))
  const page=(source:string,gesture=false)=>inspector.evaluate(`${req}.webContents.fromId(${fixtureId}).executeJavaScript(${JSON.stringify(source)},${gesture})`)

@@ -74,7 +74,7 @@ describe('installed Desktop Host loadability', { skip: ready ? false : `missing 
     assert.ok(Array.isArray(manifest.packages) && ['@deepseek-ai/dsh-tools','@deepseek-ai/dsh-app-boot'].every(name=>manifest.packages.includes(name)))
   })
 
-  it('loads into the installed Host registry and registers the six tools', async () => {
+  it('loads into the installed Host registry and registers the seven tools', async () => {
     await verifyInstalledCompatibility()
     const { Context } = await importArtifact(artifacts.cordis)
     const toolsModule = await importArtifact(artifacts.tools)
@@ -112,7 +112,7 @@ describe('installed Desktop Host loadability', { skip: ready ? false : `missing 
 
     const registered = registeredTools(rootContext.tools).map(schema => schema.name).filter(toolName => toolName.startsWith('browser_'))
     assert.deepEqual(registered.sort(), [
-      'browser_act', 'browser_find', 'browser_observe', 'browser_release', 'browser_tabs', 'browser_wait',
+      'browser_act', 'browser_find', 'browser_observe', 'browser_release', 'browser_tabs', 'browser_task_propose', 'browser_wait',
     ])
 
     // Drive one full command through the installed Host's route + tool path.

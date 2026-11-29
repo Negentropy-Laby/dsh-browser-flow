@@ -63,7 +63,7 @@ export type ControlStore = ReturnType<typeof createControlState>;
  * - Serve the panel channel as exact routes on the existing authenticated
  *   `/api` connection (`ctx.connection.fetch.register`), which is the mechanism
  *   this Host version actually loads for external plugins.
- * - Register the six tools and answer them through the same state machine, so
+ * - Register the seven tools and answer them through the same state machine, so
  *   the model path and the panel path cannot diverge.
  *
  * The plugin registers no `ctx.browserUse` and modifies no Host source.
@@ -72,7 +72,8 @@ export type ControlStore = ReturnType<typeof createControlState>;
  */
 
 import { pagePolicy, navigationVerdict } from './task-adapters.ts'
-import { TaskStore, TaskError } from './task-store.ts'
+import { TaskStore, TaskError, type BindingRead } from './task-store.ts'
+import { TaskProposalStore, proposalInputIssue, type TaskProposalAccepted } from './task-proposal.ts'
 import { sameRunScope } from './task-scope.ts'
 import { randomUUID } from 'node:crypto'
 import { Config, resolveConfig } from './config.ts'
@@ -122,6 +123,7 @@ graph: GraphWorkers;
 ctx: HostContext;
 config: import("./config.ts").BrowserFlowConfig;
 tasks: TaskStore;
+proposals: TaskProposalStore;
 importFiles: ImportFiles;
 genericFiles: GenericFiles;
 private fileGrants:FileGrantCollection;
@@ -153,6 +155,7 @@ closing: Promise<void> | undefined;
     this.fileGrants=new FileGrantCollection([this.importFiles,this.genericFiles])
      this.instanceTokens=new WeakMap()
     this.now=monotonicNow
+    this.proposals=new TaskProposalStore({ttlMs:config.taskProposalTtlMs,limit:config.taskProposalLimit,now:()=>this.now()})
     this.state =  createControlState({now:()=>this.now()})
     this.tasks.controlDocument=access=>{
       const sessionId=access.scope.ownerSessionId,agent=this.ctx.agents?.get(sessionId)
@@ -225,10 +228,85 @@ closing: Promise<void> | undefined;
     return success({ agent, sessionId, agentInstanceToken: this.tokenOf(agent) })
   }
 
+  /**
+   * Propose a task for explicit user confirmation in the panel.
+   *
+   * This only reads a durable binding and stores an in-memory proposal. It
+   * never creates a task, writes a journal, or grants page control.
+   * @param caller - exact live caller.
+   * @param input - model-supplied goal and origins.
+   * @returns Proposal identity, or a named refusal.
+   */
+  async proposeTask(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted>> {
+    return this.own(() => this.proposeOwned(caller, input, signal))
+  }
+
+  /**
+   * Admitted proposal work, drained by shutdown, that rechecks both the live
+   * Agent and unload state after the binding read before touching memory.
+   * @param caller - exact live caller.
+   * @param input - model-supplied goal and origins.
+   * @returns Proposal identity, or a named refusal.
+   */
+  private async proposeOwned(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted>> {
+    if (signal?.aborted) return failure('deadline_exceeded', 'task proposal was cancelled')
+    if (this.closed) return failure('connection_stale', 'the browser control service was unloaded')
+    const issue = proposalInputIssue(input)
+    if (issue !== undefined) return failure('invalid_request', issue)
+    const live = this.ctx.agents?.get(caller.sessionId)
+    if (live !== caller.agent) return failure('agent_mismatch', 'the calling Agent is no longer the registered live Agent for this Session')
+    const value = input as { goal: string; origins: string[] }
+    let binding: BindingRead
+    try {
+      binding = await this.tasks.readBinding(caller.sessionId)
+    } catch (error) {
+      void error
+      return failure('task_unavailable', 'task storage could not be checked; correct it before proposing a task')
+    }
+    if (signal?.aborted) return failure('deadline_exceeded', 'task proposal was cancelled')
+    if (this.closed) return failure('connection_stale', 'the browser control service was unloaded')
+    if (this.ctx.agents?.get(caller.sessionId) !== caller.agent) return failure('agent_mismatch', 'the calling Agent is no longer the registered live Agent for this Session')
+    if (binding.kind === 'bound') {
+      return failure('task_bound', 'use browser_observe(view=task) for this Session’s current task; start a new Session for a separate task')
+    }
+    if (binding.kind === 'unavailable') {
+      return failure('task_unavailable', binding.message)
+    }
+    return this.proposals.propose(caller.sessionId, caller.agentInstanceToken, {
+      goal: value.goal,
+      origins: [...value.origins],
+    })
+  }
+
+  /**
+   * Confirm one panel-visible proposal using its original stored text.
+   * @param sessionId - current panel Session.
+   * @param agentToken - exact live Agent token.
+   * @param proposalId - proposal selected in the panel.
+   * @returns Task capability created exactly once, or a refusal.
+   */
+  async confirmTaskProposal(sessionId: string, agentToken: string, proposalId: string): Promise<Result<import('./task-store.ts').TaskAccess>> {
+    const receipt = await this.proposals.confirm(sessionId, agentToken, proposalId, spec => this.tasks.create(sessionId, spec))
+    if (!receipt.ok) return receipt
+    const access = await this.tasks.forSession(sessionId)
+    if (access.scope.taskId !== receipt.value) return failure('task_scope_mismatch','the Session binding changed after confirmation')
+    return success(access)
+  }
+
+  /**
+   * Dismiss one pending proposal without changing a task or page grant.
+   * @param sessionId - current panel Session.
+   * @param proposalId - proposal selected in the panel.
+   * @returns Dismissal receipt, or a refusal.
+   */
+  dismissTaskProposal(sessionId: string, proposalId: string): Result<{ dismissed: true }> {
+    return this.proposals.dismiss(sessionId, proposalId)
+  }
+
   /** @param {ResolvedCaller} caller - exact live caller. @param {boolean} [write] - page mutation or file grant. @returns {import('./task-store.ts').TaskAccess} current task capability. */
   taskOf(caller: ResolvedCaller,write: boolean=false) : import('./task-store.ts').TaskAccess {
     const access=this.tasks.current(caller.sessionId)
-    if(!access)throw new TaskError('task_not_bound','bind a task in Browser Flow or open view=task to recover this Session’s binding')
+    if(!access)throw new TaskError('task_not_bound','use browser_observe(view=task) to recover this Session’s task, or browser_task_propose to offer a task for confirmation')
     this.tasks.openTask(access,write)
     return access
   }
@@ -697,7 +775,7 @@ closing: Promise<void> | undefined;
   }
 
   /**
-   * Register the panel routes and the six tools.
+   * Register the panel routes and the seven tools.
    *
    * The routes are registered through `ctx.inject(['connection'], ...)`, not a
    * synchronous `ctx.get('connection')`: in the real Host composition the
@@ -795,7 +873,7 @@ closing: Promise<void> | undefined;
       protocolVersion: PROTOCOL_VERSION,
       generation: registered.value.generation,
       capabilities: {
-        observe: true, find: true, act: true, wait: true, release: true,
+        observe: true, find: true, act: true, wait: true, release: true, taskProposal: true,
         screenshot: 'unsupported', crossFrame: 'unsupported', visual: 'unsupported',
       },
       tools: [...this.tools.keys()],
@@ -826,14 +904,19 @@ closing: Promise<void> | undefined;
     if (!hello.ok) return Response.json(failure('protocol_violation', hello.reason), { status: 400 })
     const registered = this.state.registerConnection(hello.hello)
     if (!registered.ok) return Response.json(registered, { status: 409 })
-    const live = this.ctx.agents?.get(sessionId)
+    let task=this.tasks.current(sessionId)
+    const durable=task?undefined:await this.tasks.readBinding(sessionId)
+    let taskBinding:import('./protocol.ts').TaskBindingState=durable?.kind??'bound'
+    if(!task&&durable?.kind==='bound'){
+      try{task=await this.tasks.forSession(sessionId)}catch{taskBinding='unavailable'}
+    }
+    const summary=task?await this.taskSummary(task):null
+    if(this.closed||!this.state.connectionsFor(sessionId).some(c=>c.instanceId===instanceId&&c.generation===connectionGeneration))return Response.json(failure('connection_stale','the runtime connection changed during the task read'),{status:409})
+    const live=this.ctx.agents?.get(sessionId)
     if(live)this.state.retireLeasesOfReplacedAgents(sessionId,live)
-    const agent = live === undefined || live === null
-      ? null
-      : { id: sessionId, instance: instanceDigest(this.tokenOf(live)) }
+    const agent=live?{id:sessionId,instance:instanceDigest(this.tokenOf(live))}:null
+    const taskProposal=taskBinding==='absent'&&live?this.proposals.view(sessionId,this.tokenOf(live)):null
     this.fileGrants.prune()
-    const task=this.tasks.current(sessionId)
-    const summary=task ? await this.taskSummary(task) : null
     // Polling mirrors an existing binding; it never restores one after release.
     // Capture sequence before takeCommands increments it for this exact batch.
     const binding=this.panelBinding(instanceId,connectionGeneration,sessionId)
@@ -842,7 +925,7 @@ closing: Promise<void> | undefined;
     if(!this.definitionMenu||this.now()-this.definitionMenu.at>=this.config.pollWaitMs){
       this.definitionMenu={at:this.now(),items:listDefinitions(this.tasks.root).map(item=>({id:item.definition.id,workflows:item.definition.workflows.map(row=>({id:row.id,description:row.description}))}))}
     }
-    return Response.json(success({ task:summary,
+    return Response.json(success({ task:summary,taskBinding,taskProposal,
       definitions:this.definitionMenu.items,
       protocolVersion:PROTOCOL_VERSION,commands: taken.value.commands, dropped: taken.value.dropped, agent, binding }))
   }
@@ -899,15 +982,50 @@ closing: Promise<void> | undefined;
 
   /** Task lifecycle and user input, independent of automatic page binding. */
   async handleTask(request:Request):Promise<Response> {
-    const result=await this.own(()=>this.taskOwned(request))
+    const result=await this.own(()=>this.taskOwned(request)).catch(error=>this.taskFailure(error))
     return result instanceof Response?result:Response.json(result,{status:409})
   }
   private async taskOwned(request:Request):Promise<Response> {
     const parsed=await this.panelRequest(request)
     if(!parsed.ok)return Response.json(parsed,{status:409})
     const {body,sessionId}=parsed.value
-    if(Object.keys(body).some(key=>!['protocolVersion','instanceId','connectionGeneration','sessionId','taskOperation','task','spec','waitId','userInput'].includes(key))
-      ||typeof body.taskOperation!=='string'||!['create','open','revise','cancel','finish','resume'].includes(body.taskOperation))return Response.json(failure('invalid_request','provide one supported task operation'),{status:400})
+    if(Object.keys(body).some(key=>!['protocolVersion','instanceId','connectionGeneration','sessionId','taskOperation','task','spec','waitId','userInput','proposalId'].includes(key))
+      ||typeof body.taskOperation!=='string'||!['create','open','revise','cancel','finish','resume','dismiss-proposal','check-proposal'].includes(body.taskOperation))return Response.json(failure('invalid_request','provide one supported task operation'),{status:400})
+    if(body.proposalId!==undefined){
+      if(body.waitId!==undefined||body.userInput!==undefined)return Response.json(failure('invalid_request','a proposal accepts no waiting input'),{status:400})
+      if(typeof body.proposalId!=='string'||!/^proposal-[a-f0-9-]{36}$/.test(body.proposalId))return Response.json(failure('invalid_request','proposalId is invalid'),{status:400})
+      if(body.taskOperation==='dismiss-proposal'){
+        if(body.spec!==undefined||body.task!==undefined)return Response.json(failure('invalid_request','dismiss-proposal accepts no task specification'),{status:400})
+        const dismissed=this.dismissTaskProposal(sessionId,body.proposalId)
+        return Response.json(dismissed,{status:dismissed.ok?200:409})
+      }
+      if(body.taskOperation!=='create'&&body.taskOperation!=='check-proposal')return Response.json(failure('invalid_request','a proposal can only be confirmed with taskOperation create or dismissed'),{status:400})
+      if(body.spec!==undefined||body.task!==undefined)return Response.json(failure('invalid_request','proposal confirmation uses the stored original; supply no spec or task'),{status:400})
+      const liveAgent=this.ctx.agents?.get(sessionId)
+      if(!liveAgent)return Response.json(failure('no_live_agent','this Session has no live Agent; start the Session Agent, then confirm the proposal'),{status:409})
+      const binding=await this.tasks.readBinding(sessionId)
+      if(this.closed)return Response.json(failure('connection_stale','the browser control service was unloaded'),{status:409})
+      if(!this.state.connectionsFor(sessionId).some(c=>c.instanceId===body.instanceId&&c.generation===body.connectionGeneration))return Response.json(failure('connection_stale','the panel connection changed while the task binding was checked; confirm again'),{status:409})
+      const currentAgent=this.ctx.agents?.get(sessionId)
+      if(currentAgent!==liveAgent)return Response.json(failure('agent_replaced','the live Agent changed while the task binding was checked; retry from the current Agent'),{status:409})
+      if(binding.kind==='unavailable')return Response.json(failure('task_unavailable',binding.message),{status:409})
+      if(body.taskOperation==='check-proposal'){
+        const proposal=this.proposals.reconcile(sessionId,this.tokenOf(currentAgent),body.proposalId)
+        const current=this.tasks.current(sessionId)
+        if(current||binding.kind==='bound')return Response.json(success(await this.taskSummary(current??await this.tasks.forSession(sessionId))))
+        if(proposal?.state!=='confirming'||proposal.proposalId!==body.proposalId){
+          return Response.json(success({taskBinding:'absent',taskProposal:proposal}))
+        }
+      }
+      const confirmed=await this.confirmTaskProposal(sessionId,this.tokenOf(currentAgent),body.proposalId)
+      if(!confirmed.ok)return Response.json(confirmed,{status:409})
+      return Response.json(success(await this.taskSummary(confirmed.value)))
+    }
+    if(['dismiss-proposal','check-proposal'].includes(body.taskOperation))return Response.json(failure('invalid_request','supply the current proposalId'),{status:400})
+    if(body.taskOperation==='create'){
+      const binding=await this.tasks.readBinding(sessionId)
+      if(binding.kind==='unavailable')return Response.json(failure('task_unavailable',binding.message),{status:409})
+    }
     // Stop routing before disk access, including a request with stale task scope.
     const transition=['revise','cancel','finish'].includes(body.taskOperation)
     if(transition){this.taskTransitions.set(sessionId,(this.taskTransitions.get(sessionId)??0)+1);this.state.revoke({sessionId},'task scope or lifecycle changed');this.fileGrants.prune()}
@@ -1038,6 +1156,7 @@ closing: Promise<void> | undefined;
       if (this.closed) return
       this.state.expireIdleConnections(this.config.connectionIdleMs)
       this.fileGrants.prune()
+      this.proposals.prune()
     }, interval)
     timer.unref?.()
     this.idleTimer = () => {
@@ -1057,7 +1176,10 @@ closing: Promise<void> | undefined;
       this.state.close()
       const graphClosed=this.graph.close().then(()=>true,()=>false)
       const filesClosed=this.fileGrants.close()
+      // Every admitted operation owns a terminal result. Clear proposals only
+      // after those operations settle so unload cannot resurrect one.
       await Promise.allSettled([...this.pending])
+      this.proposals.clear()
       await filesClosed
       await this.tasks.close()
       const graphClean=await graphClosed

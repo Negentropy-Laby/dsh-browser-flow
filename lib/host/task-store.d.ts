@@ -49,6 +49,16 @@ export type TaskAccess = {
     readonly scope: TaskScope;
     readonly run: RunScope;
 };
+/** Read-only binding result for proposal admission and panel recovery. */
+export type BindingRead = {
+    kind: 'absent';
+} | {
+    kind: 'bound';
+    taskId: string;
+} | {
+    kind: 'unavailable';
+    message: string;
+};
 /** Profile-owned task store. Durable ownership never grants page control or replays commands. */
 import { taskView } from './task-projections.ts';
 import { pageIdentity } from './task-resources.ts';
@@ -106,6 +116,16 @@ export declare class TaskStore {
     forSession(sessionId: string, requested?: unknown): Promise<TaskAccess>;
     /** @param {string} sessionId - verified Session. @returns {TaskAccess | undefined} current in-memory binding; use forSession to recover after restart. */
     current(sessionId: string): TaskAccess | undefined;
+    /**
+     * Read one Session's durable binding without initializing the writer store.
+     *
+     * Proposal admission must not create the task directory, writer host marker
+     * or file lock. A visible registry is authoritative: a missing task directory
+     * or an unreadable registry is `unavailable`, never `absent`.
+     * @param {string} sessionId - verified caller Session.
+     * @returns {Promise<BindingRead>} binding state without a write.
+     */
+    readBinding(sessionId: string): Promise<BindingRead>;
     /** @param {TaskAccess} access - store-issued capability. @param {boolean} [write] - operation can change a page or file authority. @returns {TaskData} private data available only after full verification. */
     openTask(access: TaskAccess, write?: boolean): TaskData;
     /** @param {TaskAccess} access - verified task. @param {string} url - actual page address. @returns {void} allowed source with supported adapter version. */

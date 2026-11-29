@@ -94,7 +94,7 @@ async function main(){
   context.provide('connection',{fetch:{register:(route:import('../src/index.ts').FetchRoute)=>{routes.set(route.path,route);return()=>routes.delete(route.path)}}})
   const mounted = context.plugin({inject:plugin.inject,apply:(ctx:import('../src/index.ts').HostContext)=>plugin.apply(ctx,{localTasksDir:join(scratch,'tasks')})})
   await mounted
-  assert.equal(registeredTools(context.tools).filter((row)=>row.name.startsWith('browser_')).length,6);assert.equal(routes.size,7);checks.push('six tools and seven routes')
+  assert.equal(registeredTools(context.tools).filter((row)=>row.name.startsWith('browser_')).length,7);assert.equal(routes.size,7);checks.push('seven tools and seven routes')
   async function post(path:string,body:object){const response=await routes.get('/api/browser-flow/'+path).fetch(new Request('http://fixture.test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:5,...body})}));const value=await response.json();assert.equal(value.ok,true,JSON.stringify(value));return value.value}
   const outputs:Record<string,unknown>={}
   for(const id of ['a','b'] as const){
