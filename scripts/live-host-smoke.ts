@@ -9,7 +9,7 @@
  * - the real Loader composing the plugin row from `cordis.patch.yml`;
  * - the real Host mounting the plugin, its six tools, and its `/api` routes;
  * - the real client bundle served at the boot graph's combo URL;
- * - the protocol refusals for an unauthorized caller.
+ * - the protocol refusals for a caller without a current Agent or binding.
  *
  * It does not cover the Electron webview, a logged-in page, or a model turn.
  * Supply DSH_BF_SMOKE_ELECTRON and DSH_BF_SMOKE_CLI for the installed carrier.
@@ -97,7 +97,7 @@ async function post(base:string, cookie:string, path:string, body:unknown) {
   const response = await fetch(base + path, {
     method: 'POST',
     headers: { cookie, 'content-type': 'application/json', origin: base },
-    body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 4, ...body } : body),
+    body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 5, ...body } : body),
   })
   const data:unknown=await response.json()
   return {status:response.status,body:data}
@@ -160,7 +160,7 @@ async function main(scratch: string) {
 
     // 4. The panel channel answers with the six tools and explicit capabilities.
     const hello = await post(base, cookie, '/api/browser-flow/hello', {
-      kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: 'smoke-session',
+      kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: 'smoke-session',
       panel: {
         instanceId: 'smoke-panel',
         pages: [{ lease: 'g1', partition: 'p1', url: 'https://example.test/a?token=leak', documentToken: 'd1' }],
@@ -173,12 +173,12 @@ async function main(scratch: string) {
       && field(hello.body,'value','capabilities','visual') === 'unsupported')
 
     // 5. Safety refusals on the real Host.
-    const authorize = await post(base, cookie, '/api/browser-flow/authorize', {
+    const files = await post(base, cookie, '/api/browser-flow/files', {
       instanceId: 'smoke-panel', connectionGeneration: 1, sessionId: 'smoke-session',
-      lease: 'g1', partition: 'p1', documentToken: 'd1',
+      fileOperation: 'prepare',
     })
-    check('authorization is refused without a live Agent', authorize.status === 409 && field(authorize.body,'error','code') === 'no_live_agent',
-      `${String(authorize.status)} ${String(field(authorize.body,'error','code'))}`)
+    check('file input is refused without a live Agent', files.status === 409 && field(files.body,'error','code') === 'no_live_agent',
+      `${String(files.status)} ${String(field(files.body,'error','code'))}`)
 
     const stale = await post(base, cookie, '/api/browser-flow/poll', {
       instanceId: 'smoke-panel', connectionGeneration: 0, sessionId: 'smoke-session', pages: [],

@@ -82,20 +82,20 @@ async function call(route:import('../src/index.ts').FetchRoute, body:unknown) {
   const response = await route.fetch(new Request('http://127.0.0.1:62231' + route.path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 4, ...body } : body),
+    body: JSON.stringify(body && typeof body === 'object' && !Array.isArray(body) ? { protocolVersion: 5, ...body } : body),
   }))
   return { status: response.status, body: await response.json() }
 }
 
-/** Build a service with routes registered and one authorized page. */
-async function authorized(options:Parameters<typeof host>[0] = {}) {
+/** Build a service with a discovered page and an internal routing binding. */
+async function connected(options:Parameters<typeof host>[0] = {}) {
   const fake = host(options)
   const config = resolveConfig(options.config)
   const service = new BrowserFlowService(hostPort(fake.ctx), config)
   service.start()
   const helloRoute = fake.routes.get('POST /api/browser-flow/hello')
   const hello = await call(present(helloRoute), {
-    kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: 'session-1',
+    kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: 'session-1',
     panel: {
       instanceId: 'panel-1',
       pages: [{ lease: 'guest-1', partition: 'part-1', url: 'https://example.test/a?token=abc', documentToken: 'doc-1', tabId: 'tab-1' }],
@@ -103,12 +103,8 @@ async function authorized(options:Parameters<typeof host>[0] = {}) {
   })
   assert.equal(hello.status, 200, 'hello must succeed')
   await bindTestTask(service)
-  const authorizeRoute = fake.routes.get('POST /api/browser-flow/authorize')
-  const authorized = await call(present(authorizeRoute), {
-    instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
-    lease: 'guest-1', partition: 'part-1', documentToken: 'doc-1', tabId: 'tab-1',
-  })
-  assert.equal(authorized.status, 200, 'authorize must succeed')
+  const caller=service.resolveCaller({agent:fake.agent});assert.equal(caller.ok,true)
+  assert.equal(service.ensureBinding(caller.value).ok,true,'enabled service binds its current page')
   return { ...fake, service, config, routes: fake.routes, tools: fake.tools }
 }
 
@@ -119,18 +115,20 @@ describe('plugin identity', () => {
   })
 
   it('registers exactly the six tools', async () => {
-    const { tools } = await authorized()
+    const { tools } = await connected()
     assert.deepEqual([...tools.keys()].sort(), [
       'browser_act', 'browser_find', 'browser_observe', 'browser_release', 'browser_tabs', 'browser_wait',
     ])
   })
 
   it('registers the panel routes', async () => {
-    const { routes } = await authorized()
-    for (const path of ['hello', 'poll', 'result', 'invalidate', 'authorize', 'revoke'] as const) {
+    const { routes } = await connected()
+    for (const path of ['hello', 'poll', 'result', 'invalidate', 'task', 'files'] as const) {
       assert.ok(routes.has(`POST /api/browser-flow/${path}`), `missing POST ${path}`)
     }
     assert.ok(routes.has('GET /api/browser-flow/status'))
+    assert.equal(routes.has('POST /api/browser-flow/authorize'),false)
+    assert.equal(routes.has('POST /api/browser-flow/revoke'),false)
   })
 
   it('defers the panel channel until the connection service exists', () => {
@@ -147,8 +145,8 @@ describe('plugin identity', () => {
   })
 })
 
-describe('tool authorization paths', () => {
-  it('refuses every page tool before a page is authorized', async () => {
+describe('tool identity and task paths', () => {
+  it('refuses every page tool before a task is bound', async () => {
     const fake = host()
     const service = new BrowserFlowService(hostPort(fake.ctx), resolveConfig({}))
     service.start()
@@ -163,7 +161,7 @@ describe('tool authorization paths', () => {
             ? { documentToken: 'doc-1', elementRef: 'el-1', condition: 'present', timeoutMs: 10 }
             : {}
       const outcome = await present(tool).execute(args, { ...caller, signal: new AbortController().signal })
-      assert.equal(outcome.ok, false, `${toolName} must refuse without authorization`)
+      assert.equal(outcome.ok, false, `${toolName} must refuse without a task`)
       assert.equal(outcome.error.code, 'task_not_bound', toolName)
     }
   })
@@ -188,34 +186,24 @@ describe('tool authorization paths', () => {
     assert.equal(outcome.error.code, 'agent_mismatch')
   })
 
-  it('refuses authorization when the Session has no live Agent', async () => {
-    const fake = host({ registerAgent: false })
-    const service = new BrowserFlowService(hostPort(fake.ctx), resolveConfig({}))
-    service.start()
-    const helloRoute = fake.routes.get('POST /api/browser-flow/hello')
-    await call(present(helloRoute), {
-      kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: 'session-1',
-      panel: { instanceId: 'panel-1', pages: [{ lease: 'guest-1', partition: 'part-1', url: 'https://example.test/', documentToken: 'doc-1' }] },
-    })
-    const authorizeRoute = fake.routes.get('POST /api/browser-flow/authorize')
-    const answer = await call(present(authorizeRoute), {
-      instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
-      lease: 'guest-1', partition: 'part-1', documentToken: 'doc-1',
-    })
-    assert.equal(answer.status, 409)
-    assert.equal(answer.body.error.code, 'no_live_agent')
+  it('refuses automatic binding for an Agent absent from the live registry',async()=>{
+    const fake=host({registerAgent:false}),service=new BrowserFlowService(hostPort(fake.ctx),resolveConfig({}))
+    service.start();await bindTestTask(service)
+    const outcome=await present(fake.tools.get('browser_observe')).execute({}, {agent:fake.agent,signal:new AbortController().signal})
+    assert.equal(outcome.ok,false);assert.equal(outcome.error.code,'agent_mismatch')
+    assert.equal(service.state.leaseCount(),0)
   })
 })
 
 describe('browser_tabs', () => {
-  it('lists the authorized page with a redacted address', async () => {
-    const { tools, agent } = await authorized()
+  it('lists the bound page with a redacted address', async () => {
+    const { tools, agent } = await connected()
     const outcome = await present(tools.get('browser_tabs')).execute({}, { agent, signal: new AbortController().signal })
     assert.equal(outcome.ok, true)
     assert.equal(expectSized(expectRecord(outcome.value).pages).length, 1)
-    assert.equal(expectRecord(expectList(expectRecord(outcome.value).pages)[0]).authorized, true)
+    assert.equal(expectRecord(expectList(expectRecord(outcome.value).pages)[0]).bound, true)
     assert.equal(expectString(expectRecord(expectList(expectRecord(outcome.value).pages)[0]).url).includes('abc'), false, 'sensitive query value must be redacted')
-    assert.equal(expectRecord(outcome.value).authorization, 'explicit')
+    assert.equal(Object.hasOwn(expectRecord(outcome.value),'authorization'),false)
   })
 
   it('reports a missing panel rather than inventing a page list', async () => {
@@ -231,7 +219,7 @@ describe('browser_tabs', () => {
 
 describe('browser_observe and browser_find', () => {
   it('dispatches an observe command with the configured budgets and settles it', async () => {
-    const { tools, agent, routes } = await authorized({ config: { observeMaxChars: 500, observeMaxNodes: 20 } })
+    const { tools, agent, routes } = await connected({ config: { observeMaxChars: 500, observeMaxNodes: 20 } })
     const pending = present(tools.get('browser_observe')).execute({}, { agent, signal: new AbortController().signal })
     // The panel takes the command, as the real bundle does on its next poll.
     const pollRoute = routes.get('POST /api/browser-flow/poll')
@@ -257,7 +245,7 @@ describe('browser_observe and browser_find', () => {
   })
 
   it('reports ambiguous_match instead of choosing the first match', async () => {
-    const { tools, agent, routes } = await authorized()
+    const { tools, agent, routes } = await connected()
     const pending = present(tools.get('browser_find')).execute({ by: 'text', value: 'Save' }, { agent, signal: new AbortController().signal })
     const polled = await call(present(routes.get('POST /api/browser-flow/poll')), {
       instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
@@ -282,7 +270,7 @@ describe('browser_observe and browser_find', () => {
   })
 
   it('refuses malformed page matches before returning a selected element', async () => {
-    const {tools,agent,routes,service}=await authorized()
+    const {tools,agent,routes,service}=await connected()
     try {
       const pending=present(tools.get('browser_find')).execute({by:'text',value:'Save'},{agent,signal:new AbortController().signal})
       const polled=await call(present(routes.get('POST /api/browser-flow/poll')),{
@@ -302,7 +290,7 @@ describe('browser_observe and browser_find', () => {
   })
 
   it('reports not_found when nothing matches', async () => {
-    const { tools, agent, routes } = await authorized()
+    const { tools, agent, routes } = await connected()
     const pending = present(tools.get('browser_find')).execute({ by: 'role', value: 'dialog' }, { agent, signal: new AbortController().signal })
     const polled = await call(present(routes.get('POST /api/browser-flow/poll')), {
       instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
@@ -320,7 +308,7 @@ describe('browser_observe and browser_find', () => {
   })
 
   it('refuses malformed model arguments before dispatch', async () => {
-    const { tools, agent } = await authorized()
+    const { tools, agent } = await connected()
     const signal = new AbortController().signal
     for (const [name, args, code] of [
       ['browser_find', { by: 'css', value: '*' }, 'invalid_request'],
@@ -339,33 +327,36 @@ describe('browser_observe and browser_find', () => {
 
 describe('browser_release and revocation', () => {
   it('detaches control and keeps the page', async () => {
-    const { tools, agent } = await authorized()
+    const { tools, agent } = await connected()
     const outcome = await present(tools.get('browser_release')).execute({}, { agent, signal: new AbortController().signal })
     assert.equal(outcome.ok, true)
     assert.equal(expectRecord(outcome.value).pageRetained, true)
-    const afterwards = await present(tools.get('browser_observe')).execute({}, { agent, signal: new AbortController().signal })
+    const afterwards = await present(tools.get('browser_act')).execute({action:'click',documentToken:'doc-1',elementRef:'el-1'}, { agent, signal: new AbortController().signal })
     assert.equal(afterwards.ok, false)
-    assert.equal(afterwards.error.code, 'not_authorized')
+    assert.equal(afterwards.error.code, 'stale_observation')
   })
 
-  it('refuses a second release', async () => {
-    const { tools, agent } = await authorized()
+  it('keeps a second release idempotent without rebinding', async () => {
+    const { tools, agent } = await connected()
     const signal = new AbortController().signal
     await present(tools.get('browser_release')).execute({}, { agent, signal })
     const again = await present(tools.get('browser_release')).execute({}, { agent, signal })
-    assert.equal(again.ok, false)
-    assert.equal(again.error.code, 'not_authorized')
+    assert.equal(again.ok, true)
+    assert.equal(expectRecord(again.value).pageRetained, true)
+    const pages = await present(tools.get('browser_tabs')).execute({}, { agent, signal })
+    assert.equal(pages.ok, true)
+    assert.equal(expectRecord(expectList(expectRecord(pages.value).pages)[0]).bound, false)
   })
 
-  it('stops new actions after a user revocation over the route', async () => {
-    const { tools, agent, routes } = await authorized()
-    const revoked = await call(present(routes.get('POST /api/browser-flow/revoke')), {
-      instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',
+  it('stops new actions after the user ends the task over the route', async () => {
+    const { tools, agent, routes } = await connected()
+    const revoked = await call(present(routes.get('POST /api/browser-flow/task')), {
+      instanceId: 'panel-1', connectionGeneration: 1, sessionId: 'session-1',taskOperation:'cancel',
     })
     assert.equal(revoked.status, 200)
     const outcome = await present(tools.get('browser_observe')).execute({}, { agent, signal: new AbortController().signal })
     assert.equal(outcome.ok, false)
-    assert.equal(outcome.error.code, 'not_authorized')
+    assert.equal(outcome.error.code, 'task_write_blocked')
   })
 })
 
@@ -383,7 +374,7 @@ describe('protocol refusals on the routes', () => {
   })
 
   it('refuses a result for an unknown lease', async () => {
-    const { routes,service } = await authorized()
+    const { routes,service } = await connected()
     const answer = await call(present(routes.get('POST /api/browser-flow/result')), {
       kind: 'result', task:present(service.tasks.current('session-1')).run, instanceId: 'panel-1', id: 'cmd-unknown', leaseId: 'lease-unknown', connectionGeneration: 1,
       epoch: 0, sequence: 0, outcome: 'ok', payload: {},
@@ -393,7 +384,7 @@ describe('protocol refusals on the routes', () => {
   })
 
   it('refuses a poll from a lower generation and retires leases on a higher one', async () => {
-    const { routes, tools, agent } = await authorized()
+    const { routes, tools, agent } = await connected()
     const stale = await call(present(routes.get('POST /api/browser-flow/poll')), {
       instanceId: 'panel-1', connectionGeneration: 0, sessionId: 'session-1', pages: [],
     })
@@ -408,11 +399,11 @@ describe('protocol refusals on the routes', () => {
     assert.equal(newer.status, 200)
     const outcome = await present(tools.get('browser_observe')).execute({}, { agent, signal: new AbortController().signal })
     assert.equal(outcome.ok, false)
-    assert.equal(outcome.error.code, 'not_authorized')
+    assert.equal(outcome.error.code, 'page_unavailable')
   })
 
   it('refuses a malformed JSON body without throwing', async () => {
-    const { routes } = await authorized()
+    const { routes } = await connected()
     const response = await present(routes.get('POST /api/browser-flow/hello')).fetch(new Request('http://127.0.0.1/api/browser-flow/hello', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -422,7 +413,7 @@ describe('protocol refusals on the routes', () => {
   })
 
   it('reports liveAgent and pages on the status route', async () => {
-    const { routes } = await authorized()
+    const { routes } = await connected()
     const response = await present(routes.get('GET /api/browser-flow/status')).fetch(
       new Request('http://127.0.0.1/api/browser-flow/status?instanceId=panel-1&connectionGeneration=1&sessionId=session-1'),
     )

@@ -9,7 +9,7 @@ it('accepts Host forwardRef/memo controls and preserves native action and input 
  const React={createElement:(type:unknown,props:object|null,...children:unknown[])=>{const row={type,props,children};calls.push(row);return row}}
  const platform={...fixturePrimitives(React),Button:{$$typeof:Symbol.for('react.forward_ref')},DisclosureRow:{$$typeof:Symbol.for('react.memo')}}
  const ui=createPanelUi(React,platform),clicked=()=>{},changed=()=>{}
- ui.button({disabled:true,onClick:clicked,'data-browser-flow-action':'revoke'},'Revoke')
+ ui.button({disabled:true,onClick:clicked,'data-browser-flow-action':'stop-task'},'Stop task')
  ui.input({value:'draft',onChange:changed,'data-browser-flow-input':'goal'})
  ui.disclosure({title:'Details',open:false,onToggle:clicked})
  assert.equal(calls[0].type,platform.Button);assert.equal(expectRecord(calls[0].props).onClick,clicked)

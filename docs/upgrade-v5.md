@@ -1,0 +1,51 @@
+# Upgrade to Browser Flow v5
+
+Package 0.2.0 changes activation to the plugin lifecycle. Enabling the plugin
+starts background discovery and command transport; the panel is optional.
+Browser-control and per-page approval are removed. Disabling or unloading the
+plugin stops the runtime. Rebuild and reload matching Host and Client together;
+protocol v4 peers are rejected.
+
+The package retains the declared Harness range `>=0.2.1-rc.2 <0.2.4-0`.
+Compatibility fixtures use the selected Harness version and tool registry;
+earlier Windows qualification records remain evidence for their recorded
+candidate and do not qualify the new activation runtime automatically.
+
+## Changes for users and callers
+
+- Create a task and observe the Session's page. A fresh page read or explicit
+  file input establishes routing automatically. With several candidates, use
+  the `pageId` returned by `browser_tabs` in `browser_observe(view:"page")`.
+- Generic tasks may omit `origins` or provide an empty array. Nonempty exact
+  origins remain a task restriction. Definition-backed tasks retain their
+  declared site scope.
+- Closing the panel does not stop execution. Use Stop task or task handoff to
+  end the task; disable the plugin to stop the capability. `browser_release`
+  only detaches the current page, and a later explicit read may bind it again.
+- File selection and confirmation remain explicit task input. They no longer
+  require a separate page approval first.
+- New `await_user` requests cannot use `page_authorization`. Historical waits
+  remain readable and can be resumed using a current automatic binding.
+
+## Protocol and compatibility
+
+The seven routes are now `hello`, `poll`, `result`, `invalidate`, `task`, `files`
+and `status`. `/authorize` and `/revoke` are removed. `/task` owns lifecycle and
+human input; `/files` owns preparation and confirmation. Poll responses include
+the complete current binding or `null`, before that batch's command sequence is
+consumed. Repeated identity-equal binding does not reset execution state.
+
+`browser_tabs` reports `pageId` and `bound`. Task views use
+`active_context.pageControl: "bound"` and page-asset validity
+`"current_bound_document"`. These describe current routing, not a user grant.
+Old tool descriptions or cached Client bundles must be reloaded with the Host.
+
+Journal generations 1 and 2, Go kernel v5, RPC v2 and `structural-v1` are
+unchanged. No history is rewritten and no command is replayed. The Windows x64
+helper remains the packaged production graph worker. Unknown write outcomes
+remain blocked across restarts, revisions and new bindings.
+
+Historical qualification records describe their named candidate. Verify this
+candidate's local tests and, separately, the actual Host/Desktop and business
+environment. See [testing](testing.md), [workflow](workflow.md) and the
+[architecture contract](plugin-level-control.md).

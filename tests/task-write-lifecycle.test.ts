@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { taskHost } from './helpers/task-host.ts'
 
 const action={action:'click',documentToken:'doc-a',elementRef:'el-0'}
-async function ready(t:import('node:test').TestContext){const env=await taskHost(t);const scope=(await env.task('a')).body.value.task;await env.authorize('a',scope);return {...env,scope}}
+async function ready(t:import('node:test').TestContext){const env=await taskHost(t);const scope=(await env.task('a')).body.value.task;await env.bind('a');return {...env,scope}}
 function pauseAttempt(env:Awaited<ReturnType<typeof taskHost>>,afterSync=false){
   const entered=deferred(),resume=deferred();const original=env.service.tasks.appendOwned.bind(env.service.tasks)
   env.service.tasks.appendOwned=async(...args)=>{
@@ -25,7 +25,7 @@ it('revokes without waiting for the durable attempt; resumption never queues the
   const pending=env.tool('a','browser_act',action)
   await barrier.entered.promise
   assert.deepEqual(await take(env),[])
-  assert.equal((await env.post('revoke',{sessionId:'session-a'})).body.value.pageRetained,true)
+  assert.equal(expectRecord(expectOk(await env.tool('a','browser_release'))).pageRetained,true)
   barrier.resume.resolve()
   assert.equal(expectFailure((await pending)).code,'revoked')
   assert.deepEqual(await take(env),[])
@@ -50,9 +50,9 @@ it('unknown delivered writes block every act and file grant across a new run; sa
   await env.post('invalidate',{instanceId:'panel-a',connectionGeneration:1,lease:'guest-a',event:'connection_lost'})
   assert.equal(expectFailure((await pending)).code,'unknown_outcome')
   assert.equal(expectFailure((await env.tool('a','browser_act',action))).code,'task_write_blocked')
-  let scope=(await env.post('authorize',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',taskOperation:'revise',task:env.scope,spec:{newRun:true}})).body.value.task
-  await env.authorize('a',scope)
-  assert.equal((await env.post('authorize',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',...env.page('a'),fileOperation:'prepare',path:'/must-not-read.xlsx'})).body.error.code,'task_write_blocked')
+  let scope=(await env.post('task',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',taskOperation:'revise',task:env.scope,spec:{newRun:true}})).body.value.task
+  await env.bind('a')
+  assert.equal((await env.post('files',{instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a',fileOperation:'prepare',path:'/must-not-read.xlsx'})).body.error.code,'task_write_blocked')
   assert.equal(expectRecord(expectOk((await env.tool('a','browser_observe',{view:'task'})))).writeBlocked,true)
   assert.equal(expectRecord(expectOk((await env.tool('a','browser_release')))).pageRetained,true)
   assert.equal((await settle(env,command)).status,409)

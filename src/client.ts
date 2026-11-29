@@ -30,6 +30,7 @@ export type ClientContext = {
 
 import { COPY, NS, createPanel } from './panel.ts'
 import {createPanelUi,installPanelStyles} from './panel-ui.ts'
+import {createBrowserRuntime} from './client-runtime.ts'
 
 /** Package name: also the loader row id and the tab type id. */
 export const PLUGIN_ID = '@negentropy/dsh-browser-flow'
@@ -56,8 +57,9 @@ export const TAB_KIND = 'browser-flow'
  * @returns {void}
  */
 export function registerPanel(ctx: ClientContext, React: import('./panel.ts').ReactLike, primitives:unknown, css:string) : void {
-  const t = ctx.locale.bind(NS),ui=createPanelUi(React,primitives)
+  const t = ctx.locale.bind(NS),ui=createPanelUi(React,primitives),runtime=createBrowserRuntime()
   installPanelStyles(ctx.effect.bind(ctx),css)
+  ctx.effect(()=>runtime.start(),'browser-flow: browser runtime')
   ctx.effect(() => ctx.locale.register(NS, COPY), 'browser-flow: copy')
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: PLUGIN_ID,
@@ -72,7 +74,7 @@ export function registerPanel(ctx: ClientContext, React: import('./panel.ts').Re
       description: () => t('guideDescription'),
     }],
   }), 'browser-flow: tab type')
-  const Panel = createPanel({ React, t, ui })
+  const Panel = createPanel({ React, t, ui, runtime })
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab',
     key: PLUGIN_ID,

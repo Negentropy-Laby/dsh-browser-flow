@@ -9,6 +9,7 @@ import {graphInput} from '../src/task-projections.ts'
 import {resolveConfig} from '../src/config.ts'
 import {GraphWorkers} from '../src/graph/worker.ts'
 import {graphRuntime,graphBinary} from './helpers/graph-process.ts'
+import {expectFailure} from './helpers/assertions.ts'
 
 async function setup(t:import('node:test').TestContext,criteria:string[]=[],graph=false){
  const root=await mkdtemp(join(tmpdir(),'bf-generic-')),config=resolveConfig(undefined),worker=graph?new GraphWorkers(config,graphBinary):undefined
@@ -230,7 +231,7 @@ test('recovery retains a terminal prefix and diagnoses a hash-valid resurrection
 })
 test('normal tools replay a lost completion acknowledgement without reacquiring control or writing',async t=>{
  const {taskHost}=await import('./helpers/task-host.ts'),h=await taskHost(t)
- await h.task('a',{goal:'Synthetic requested result',origins:['https://a.example']});await h.authorize('a')
+ await h.task('a',{goal:'Synthetic requested result',origins:['https://a.example']});await h.bind('a')
  const store=h.service.tasks,access=await store.forSession('session-a'),data=store.openTask(access)
  let request=0
  const run=async(explore:Record<string,unknown>)=>{
@@ -252,9 +253,9 @@ test('normal tools replay a lost completion acknowledgement without reacquiring 
  assert.equal((await h.tool('a','browser_act',{...args,requestId:'new'}) as any).error.code,'task_write_blocked')
  assert.equal((await h.tool('b','browser_act',args) as any).ok,false)
  const binding={instanceId:'panel-a',connectionGeneration:1,sessionId:'session-a'}
- assert.equal((await h.post('authorize',{...binding,taskOperation:'revise',spec:{goal:'New'}})).body.error.code,'task_write_blocked')
- assert.equal((await h.post('authorize',{...binding,taskOperation:'cancel'})).body.value.state,'completed')
- assert.equal((await h.authorize('a')).body.error.code,'task_write_blocked')
+ assert.equal((await h.post('task',{...binding,taskOperation:'revise',spec:{goal:'New'}})).body.error.code,'task_write_blocked')
+ assert.equal((await h.post('task',{...binding,taskOperation:'cancel'})).body.value.state,'completed')
+ assert.equal(expectFailure(h.bind('a')).code,'task_write_blocked')
  assert.equal(data.events.length,count)
 })
 

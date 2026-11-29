@@ -28,44 +28,44 @@ const agent = { id: 'session-1' }
  */
 function connect(state: ReturnType<typeof createControlState>, instanceId: string, sessionId: string = 'session-1') : void {
   const registered = state.registerConnection({
-    kind: 'hello', protocolVersion: 4, connectionGeneration: 1,
+    kind: 'hello', protocolVersion: 5, connectionGeneration: 1,
     sessionId, panel: { instanceId, pages: [page] },
   })
   assert.equal(registered.ok, true)
 }
 
 /**
- * Authorize the fixture page from one panel instance.
+ * Bind the fixture page from one panel instance.
  * @param {object} state - control state.
  * @param {string} instanceId - panel instance.
  * @param {string} [token] - Agent instance token.
  * @returns {object} verdict.
  */
-function authorize(state: ReturnType<typeof createControlState>, instanceId: string, token: string = 'token-1') {
-  return state.authorize({
+function bind(state: ReturnType<typeof createControlState>, instanceId: string, token: string = 'token-1') {
+  return state.bindPage({
     connectionInstanceId: instanceId, connectionGeneration: 1, sessionId: 'session-1',
     agentInstanceToken: token, agent,
     lease: page.lease, partition: page.partition, documentToken: page.documentToken, tabId: page.tabId,
   })
 }
 
-describe('dispatch follows the authorization, not the newest panel', () => {
-  it('does not hand a lease to a panel that has not been authorized for it', async () => {
+describe('dispatch follows the binding, not the newest panel', () => {
+  it('does not hand a lease to a panel that has not been bound for it', async () => {
     const state = createControlState()
     const limits = resolveConfig({})
     connect(state, 'panel-a')
-    assert.equal(authorize(state, 'panel-a').ok, true)
-    // The panel remounts. It holds no authorization until the user grants one
+    assert.equal(bind(state, 'panel-a').ok, true)
+    // The panel remounts. It holds no binding until the user grants one
     // again, so it must not receive the old lease's commands.
     connect(state, 'panel-b')
     const lease = state.leaseFor(agent, 'token-1', 'session-1')
     const pending = state.run(present(lease), { kind: 'observe', maxChars: 100, maxNodes: 5 }, limits)
     const stolen = state.takeCommands('panel-b', 1, limits)
     assert.equal(stolen.ok, true)
-    assert.equal(stolen.value.commands.length, 0, 'an unauthorized panel must not take the command')
-    // The panel that does hold the authorization still gets it.
+    assert.equal(stolen.value.commands.length, 0, 'an unbound panel must not take the command')
+    // The panel that does hold the binding still gets it.
     const taken = state.takeCommands('panel-a', 1, limits)
-    assert.equal(expectOk(taken).commands.length, 1, 'the authorizing panel must still receive its command')
+    assert.equal(expectOk(taken).commands.length, 1, 'the bound connection must still receive its command')
     const command = expectOk(taken).commands[0]
     state.settle({
       kind: 'result', id: command.id, leaseId: command.leaseId, instanceId: 'panel-a',
@@ -77,19 +77,19 @@ describe('dispatch follows the authorization, not the newest panel', () => {
     assert.equal(outcome.ok, true, 'command failed: ' + JSON.stringify(outcome))
   })
 
-  it('serves the lease from the new panel once the user authorizes it again', async () => {
+  it('serves the lease from the new panel once the Host binds it to the new runtime connection', async () => {
     const state = createControlState()
     const limits = resolveConfig({})
     connect(state, 'panel-a')
-    assert.equal(authorize(state, 'panel-a').ok, true)
+    assert.equal(bind(state, 'panel-a').ok, true)
     connect(state, 'panel-b')
-    assert.equal(authorize(state, 'panel-b').ok, true, 'the remounted panel re-authorizes')
+    assert.equal(bind(state, 'panel-b').ok, true, 'the remounted panel re-binds')
     const lease = state.leaseFor(agent, 'token-1', 'session-1')
     const pending = state.run(present(lease), { kind: 'observe', maxChars: 100, maxNodes: 5 }, limits)
     const old = state.takeCommands('panel-a', 1, limits)
     assert.equal(expectOk(old).commands.length, 0, 'the previous instance no longer serves this lease')
     const taken = state.takeCommands('panel-b', 1, limits)
-    assert.equal(expectOk(taken).commands.length, 1, 'the re-authorized panel receives it')
+    assert.equal(expectOk(taken).commands.length, 1, 'the rebound panel receives it')
     const command = expectOk(taken).commands[0]
     state.settle({
       kind: 'result', id: command.id, leaseId: command.leaseId, instanceId: 'panel-b',
@@ -104,7 +104,7 @@ describe('dispatch follows the authorization, not the newest panel', () => {
   it('revokes control when the only panel of the lease Session goes away', () => {
     const state = createControlState()
     connect(state, 'panel-a')
-    assert.equal(authorize(state, 'panel-a').ok, true)
+    assert.equal(bind(state, 'panel-a').ok, true)
     const expired = state.expireIdleConnections(-1)
     assert.equal(expired.length, 1)
     assert.equal(state.leaseFor(agent, 'token-1', 'session-1'), undefined,

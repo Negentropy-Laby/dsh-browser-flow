@@ -24,7 +24,7 @@ const conditions = (value: unknown) : value is string[] => Array.isArray(value) 
 export function validTaskManifest(raw: unknown,legacy: boolean=false) : raw is import('./task-store.ts').Manifest {
   if(!taskRecord(raw) || !(supportedTaskFormat(raw.schemaVersion) || (legacy && (raw.schemaVersion===undefined||Number.isSafeInteger(raw.schemaVersion))))
     || !taskRecord(raw.scope) || !validRunScope({...raw.scope,runId:raw.runId,workflowRef:raw.workflowRef}) || !text(raw.goal,2000)
-    || !conditions(raw.constraints) || !conditions(raw.criteria) || !validOrigins(raw.origins)
+    || !conditions(raw.constraints) || !conditions(raw.criteria) || !validOrigins(raw.origins,raw.adapter==='generic'&&raw.definitionId===undefined)
     || !['generic','bjrsj'].includes(String(raw.adapter)) || raw.adapterVersion!==1)return false
   if(raw.schemaVersion===2 && (!(raw.adapter==='generic'&&raw.workflowRef==='exploration')||!String(raw.goal).trim()||(raw.criteria as string[]).some(c=>!c.trim())))return false
   if(raw.adapter==='bjrsj' && !['navigation','import'].includes(String(raw.workflowRef)))return false
@@ -48,7 +48,7 @@ export function validTaskEvent(type: string,row: Record<string, unknown>,manifes
   if(!validRunScope(row.run) || !sameRunScope(row.run,{...manifest.scope,runId:manifest.runId,workflowRef:manifest.workflowRef}))return false
   switch(type){
     case 'exploration':return isExploration(manifest)&&validExplorationEvent(row)
-    case 'wait_requested':return !pending&&!waiting&&text(row.id,100)&&row.owner==='user'&&row.source==='model_declared'&&validUserWait({kind:row.kind,reason:row.reason,resumeCondition:row.resumeCondition})
+    case 'wait_requested':return !pending&&!waiting&&text(row.id,100)&&row.owner==='user'&&row.source==='model_declared'&&validUserWait({kind:row.kind,reason:row.reason,resumeCondition:row.resumeCondition},true)
     case 'wait_input':return !!waiting&&row.waitId===waiting.id&&row.kind===waiting.kind&&row.source==='host_verified'&&text(row.inputRef,1000)
     case 'wait_resolved':return !!waiting&&row.waitId===waiting.id&&(['page_authorization','file_input','file_confirmation'].includes(waiting.kind)?row.source==='host_verified'&&text(row.inputRef,1000)&&waitInput?.inputRef===row.inputRef:row.source==='user_declared'&&text(row.userInput,1000))
     case 'attempt':return (!waiting||['prepare_file','confirm_file'].includes(String(row.action)))&&pending===undefined && typeof row.attemptId==='string' && /^attempt-[a-f0-9-]{36}$/.test(row.attemptId) && ['click','type','select','check','set_file','prepare_file','confirm_file'].includes(String(row.action))

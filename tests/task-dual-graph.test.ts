@@ -149,7 +149,7 @@ it('rejects forged groups, omitted anchors and foreign runs in the kernel output
 })
 
 it('does not dispatch when a context relation fails after the intent was recorded',async t=>{
- const env=await ready(t);await env.authorize('a')
+ const env=await ready(t);await env.bind('a')
  let dispatched=0;const run=env.service.state.run
  env.service.state.run=(...args)=>{dispatched++;return run(...args)}
  env.store.relate=async()=>{throw new TaskError('task_storage_failed','synthetic context append failure')}

@@ -1,11 +1,10 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
-import {resolveDependency,entryOf} from './helpers/dom-host.ts'
+import {resolveTestDependency,entryOf} from './helpers/dom-host.ts'
 import {observeProgram} from '../src/pagecode.ts'
-const checkout=process.env.DSH_CHECKOUT??new URL('../../deepseek-harness',import.meta.url).pathname
 async function observe(t:import('node:test').TestContext,html:string,chars=8000,nodes=300,view='table'){
- const dep=resolveDependency(checkout,'jsdom');assert.ok(dep,'Set DSH_CHECKOUT to the existing Harness with jsdom')
+ const dep=resolveTestDependency('jsdom');assert.ok(dep,'Run npm ci to install the locked local jsdom dependency')
  const {JSDOM}=await import(pathToFileURL(entryOf(dep)).href),dom=new JSDOM(html,{url:'https://tables.example',runScripts:'dangerously'})
  t.after(()=>dom.window.close())
  dom.window.Element.prototype.getBoundingClientRect=()=>({x:0,y:0,top:0,left:0,right:100,bottom:20,width:100,height:20,toJSON(){return {}}})

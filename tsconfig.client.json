@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "include": [
     "src/client.ts",
+    "src/client-runtime.ts",
     "src/clientcore.ts",
     "src/panel.ts",
     "src/panel-ui.ts",

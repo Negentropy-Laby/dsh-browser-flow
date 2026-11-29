@@ -1,6 +1,6 @@
 {
   "name": "@negentropy/dsh-browser-flow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Observe and operate the user's already-open, already-authenticated DeepSeek Harness Desktop Sidebar Browser page",
@@ -29,7 +29,9 @@
     "LICENSE",
     "NOTICE",
     "docs/upgrade-v4.md",
-    "docs/exploration-contract.md"
+    "docs/exploration-contract.md",
+    "docs/plugin-level-control.md",
+    "docs/upgrade-v5.md"
   ],
   "dsh": {
     "bundle": {
@@ -61,6 +63,9 @@
   "devDependencies": {
     "@types/adm-zip": "0.5.8",
     "@types/node": "22.20.5",
+    "jsdom": "26.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tsx": "4.23.13",
     "typescript": "6.0.3"
   },

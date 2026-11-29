@@ -26,20 +26,20 @@ export interface PanelPage {
   lease: string; partition: string; url: string; documentToken: string
   title?: string; tabId?: string; sessionId?: string
 }
-/** Canonical panel registration; task authorization is a separate operation. */
+/** Canonical plugin runtime registration; page bindings are established by tool demand. */
 export interface PanelHello {
-  kind: 'hello'; protocolVersion: 4; connectionGeneration: number; sessionId: string
+  kind: 'hello'; protocolVersion: 5; connectionGeneration: number; sessionId: string
   panel: { instanceId: string; pages: PanelPage[] }
 }
 /** Canonical command identity, before an operation-specific consumer narrows its payload. */
 export interface CommandEnvelope {
-  kind: 'command'; protocolVersion: 4; task: import('./task-scope.ts').RunScope
+  kind: 'command'; protocolVersion: 5; task: import('./task-scope.ts').RunScope
   id: string; leaseId: string; connectionGeneration: number; epoch: number
   sequence: number; deadlineAt: number; op: Record<string, unknown>
 }
 /** Terminal result identity and bounded optional diagnostic from a panel. */
 export interface ResultEnvelope {
-  kind: 'result'; protocolVersion: 4; task: import('./task-scope.ts').RunScope
+  kind: 'result'; protocolVersion: 5; task: import('./task-scope.ts').RunScope
   id: string; leaseId: string; instanceId: string; connectionGeneration: number
   epoch: number; sequence: number; outcome: 'ok' | 'failed' | 'dropped' | 'unknown_outcome'
   payload?: Record<string, unknown>
@@ -65,7 +65,7 @@ export interface ResultEnvelope {
 import { validRunScope } from './task-scope.ts'
 
 /** Protocol revision. A mismatch fails the handshake loudly instead of guessing. */
-export const PROTOCOL_VERSION = 4
+export const PROTOCOL_VERSION = 5
 
 /** Base path of this plugin's Host routes on the existing `/api` connection. */
 export const ROUTE_PREFIX = '/api/browser-flow'
@@ -94,6 +94,7 @@ export const ERROR_CODES = Object.freeze([
   'agent_mismatch',
   'agent_replaced',
   'page_unavailable',
+  'page_ambiguous',
   'page_replaced',
   'stale_observation',
   'ambiguous_match',
@@ -251,7 +252,7 @@ export function validateCommand(value: unknown) : {
   if (!isRecord(value)) return { ok: false, reason: 'command must be an object' }
   const kind = readString(value, 'kind')
   if (kind !== 'command') return { ok: false, reason: 'kind must be "command"' }
-  if (value.protocolVersion !== PROTOCOL_VERSION || !validRunScope(value.task)) return {ok:false,reason:'protocol v4 and complete task/run scope are required'}
+  if (value.protocolVersion !== PROTOCOL_VERSION || !validRunScope(value.task)) return {ok:false,reason:'protocol v5 and complete task/run scope are required'}
   const id = readString(value, 'id', MAX_TOKEN)
   if (id === undefined || id.length === 0) return { ok: false, reason: 'id is required' }
   const leaseId = readString(value, 'leaseId', MAX_TOKEN)
@@ -439,7 +440,7 @@ export function validateResult(value: unknown) : {
 } {
   if (!isRecord(value)) return { ok: false, reason: 'result must be an object' }
   if (readString(value, 'kind') !== 'result') return { ok: false, reason: 'kind must be "result"' }
-  if (value.protocolVersion !== PROTOCOL_VERSION || !validRunScope(value.task)) return {ok:false,reason:'protocol v4 and complete task/run scope are required'}
+  if (value.protocolVersion !== PROTOCOL_VERSION || !validRunScope(value.task)) return {ok:false,reason:'protocol v5 and complete task/run scope are required'}
   const id = readString(value, 'id', MAX_TOKEN)
   if (id === undefined || id.length === 0) return { ok: false, reason: 'id is required' }
   const leaseId = readString(value, 'leaseId', MAX_TOKEN)

@@ -33,7 +33,7 @@ function toolsWith(answers:Partial<Record<'listTabs'|'observe'|'find'|'act'|'wai
   const service:import('../src/tools.ts').ToolService={
     resolveCaller(exec){calls.push(['resolveCaller',exec]);return exec.agent?success(resolvedCaller):failure('no_live_agent','this Session has no live Agent')},
     listTabs(caller){calls.push(['listTabs',caller]);return result('listTabs')},
-    async observe(caller,signal){calls.push(['observe',caller,signal]);return result('observe')},
+    async observe(caller,signal,view,detail){calls.push(['observe',caller,signal,view,detail]);return result('observe')},
     async find(caller,query,signal){calls.push(['find',caller,query,signal]);return result('find')},
     async act(caller,action,signal){calls.push(['act',caller,action,signal]);return result('act')},
     async wait(caller,input,signal){calls.push(['wait',caller,input,signal]);return result('wait')},
@@ -64,7 +64,7 @@ describe('tool output contract', () => {
   it('renders one canonical value as pretty JSON, with the tool name as metadata', () => {
     const { tools } = toolsWith({ listTabs: success({ pages: [] }) })
     const tabs = tools.get('browser_tabs')
-    const value = { pages: [{ tabId: 'tab-1', url: 'https://example.test/a', title: 'A', authorized: false }] }
+    const value = { pages: [{ tabId: 'tab-1', url: 'https://example.test/a', title: 'A', bound: false }] }
     const rendered = render(present(tabs), {}, value)
     assert.deepEqual(rendered.meta, { tool: 'browser_tabs' })
     assert.equal(rendered.content.length, 1)
@@ -91,8 +91,8 @@ describe('tool output contract', () => {
 })
 
 describe('browser_tabs output', () => {
-  it('returns the page list with the authorization flag', async () => {
-    const value = { pages: [{ tabId: 'tab-1', url: 'https://example.test/a', title: 'A', authorized: true }] }
+  it('returns the page list with the binding flag', async () => {
+    const value = { pages: [{ tabId: 'tab-1', url: 'https://example.test/a', title: 'A', bound: true }] }
     const { tools, calls } = toolsWith({ listTabs: success(value) })
     const outcome = await present(tools.get('browser_tabs')).execute({}, { ...caller, signal: new AbortController().signal })
     assert.equal(outcome.ok, true)
@@ -120,14 +120,26 @@ describe('browser_observe output', () => {
     assert.equal(calls[1][0], 'observe')
   })
 
-  it('accepts an optional view without permitting a different page', () => {
-    // Observation targets only the authorized page.
+  it('declares optional page targeting alongside bounded observation views', () => {
+    // Page id is target addressing; the Host binds the chosen Session page.
     const { tools } = toolsWith({})
     const observe = tools.get('browser_observe')
     assert.deepEqual(present(observe).parameters.required, [])
-    assert.deepEqual(Object.keys(present(observe).parameters.properties), ['view','ref','query','documentToken','elementRef','projectionId','offset'])
+    assert.deepEqual(Object.keys(present(observe).parameters.properties), ['view','ref','pageId','query','documentToken','elementRef','projectionId','offset'])
     assert.deepEqual(expectRecord(expectRecord(present(observe).parameters.properties).view).enum, ['page','table','region','task','file','bjrsj_import'])
     assert.equal(present(observe).parameters.additionalProperties, false)
+  })
+
+  it('forwards pageId only for page observations and rejects incompatible views before resolving a caller',async()=>{
+    const {tools,calls}=toolsWith({observe:success({documentToken:'doc-selected'})})
+    const observe=present(tools.get('browser_observe'))
+    for(const args of [{view:'task',pageId:'guest-2'},{view:'table',pageId:'guest-2'},{view:'region',pageId:'guest-2'},{view:'file',pageId:'guest-2',ref:'asset-x'},{view:'bjrsj_import',pageId:'guest-2'},{view:'page',pageId:''},{view:'page',pageId:'x'.repeat(201)},{view:'page',pageId:2},{view:'page',pageId:'guest-2',ref:'graph'},{view:'page',pageId:'guest-2',query:{op:'list_goals'}}]){
+      assert.equal((await observe.execute(args,caller)).ok,false)
+      assert.equal(calls.length,0,'invalid targeting must not reach identity resolution or dispatch')
+    }
+    assert.equal((await observe.execute({view:'page',pageId:'guest-2'},caller)).ok,true)
+    assert.equal(calls[1][3],'page')
+    assert.deepEqual(calls[1][4],{ref:'',offset:0,pageId:'guest-2'})
   })
 
   it('declares and enforces all detail offsets against the configured capacity before resolving or dispatching',async()=>{
@@ -267,11 +279,11 @@ describe('browser_release output', () => {
     assert.equal(calls[1][0], 'release')
   })
 
-  it('reports that nothing was authorized without failing', async () => {
-    const refusal = failure('not_authorized', 'no active control lease matches this request')
-    const { tools } = toolsWith({ release: refusal })
+  it('preserves an idempotent empty release result', async () => {
+    const value={released:[],pageRetained:true}
+    const { tools } = toolsWith({ release: success(value) })
     const outcome = await present(tools.get('browser_release')).execute({}, { ...caller, signal: new AbortController().signal })
-    assert.equal(outcome.ok, false)
-    assert.equal(outcome.error.code, 'not_authorized')
+    assert.equal(outcome.ok, true)
+    assert.deepEqual(outcome.value,value)
   })
 })

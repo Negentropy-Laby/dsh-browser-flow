@@ -37,8 +37,7 @@ try{
   const access=await service.tasks.create(agent.id,{goal:'Inspect the original file and observed result',origins:[origin]})
   const panelPage={lease:'guest',partition:'fixture',documentToken:doc,url:origin+'/fixture'}
   service.state.registerConnection({connectionGeneration:1,sessionId:agent.id,panel:{instanceId:'panel',pages:[panelPage]}})
-  const post=async(body:object)=>expectRecord(await (await service.handleAuthorize(new Request(origin+'/api/browser-flow/authorize',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:4,instanceId:'panel',connectionGeneration:1,sessionId:agent.id,...panelPage,...body})}))).json())
-  assert.equal((await post({})).ok,true)
+  const post=async(body:object)=>expectRecord(await (await service.handleFiles(new Request(origin+'/api/browser-flow/files',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:5,instanceId:'panel',connectionGeneration:1,sessionId:agent.id,...body})}))).json())
   const preview=await post({fileOperation:'prepare',path:file});assert.equal(preview.ok,true,JSON.stringify(preview));const prepared=expectRecord(preview.value)
   assert.equal((await post({fileOperation:'confirm',fileGrantId:prepared.fileGrantId})).ok,true)
   const tool=nativeToolPump(service,agent,page)
@@ -61,8 +60,8 @@ try{
   assert.equal(state.input,1);assert.equal(state.change,1);assert.equal(state.content,bytes.toString())
   assert.equal((await tool('browser_act',{action:'set_file',fileGrantId:prepared.fileGrantId,...target})).ok,false)
   assert.equal(expectRecord(await page('fixture')).change,1);cases.push({case:'native_file_datatransfer_exact_bytes_single_use',passed:true,sha256:createHash('sha256').update(bytes).digest('hex')})
-  const caller=expectOk(service.resolveCaller({agent}));expectOk(service.release(caller))
-  assert.equal((await tool('browser_observe',{view:'page'})).ok,false);cases.push({case:'revoked_page_retained_and_uncontrollable',passed:true})
+  const caller=expectOk(service.resolveCaller({agent}));assert.equal(service.release(caller).value.pageRetained,true)
+  assert.equal(service.leaseOf(caller).ok,false);cases.push({case:'released_binding_stays_detached_without_new_reads',passed:true})
  }finally{await service.close()}
  receipt.passed=true
 }catch(error){receipt.passed=false;receipt.failure=error instanceof Error?error.message:String(error);throw error}

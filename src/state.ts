@@ -111,7 +111,7 @@ export const INVALIDATION_EVENTS = Object.freeze([
  * Control effect of one invalidation event.
  *
  * `keep` advances the observation epoch and keeps the control lease;
- * `invalidate` revokes control, because the object the user authorized is gone.
+ * `invalidate` retires routing, because its physical object or owner is gone.
  */
 const INVALIDATION_EFFECTS = Object.freeze({
   cross_origin_navigation: 'invalidate',
@@ -174,6 +174,16 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       existing.lastSeen = now()
       existing.sessionId = hello.sessionId
       existing.pages = hello.panel.pages
+      // Inventory changes retire old physical targets without creating a new
+      // binding. A later page read may select the current target automatically.
+      for (const binding of leases.values()) {
+        if (binding.state !== 'active' || binding.connectionInstanceId !== instanceId
+          || binding.connectionGeneration !== existing.generation) continue
+        const page = existing.pages.find(candidate => candidate.lease === binding.lease)
+        if (!page) applyInvalidation(binding, 'page_destroyed')
+        else if (page.partition !== binding.partition) applyInvalidation(binding, 'page_replaced')
+        else if (page.documentToken !== binding.documentToken) applyInvalidation(binding, 'document_replaced', page.documentToken)
+      }
       return success({ generation: existing.generation })
     }
     if (existing !== undefined) retireConnection(existing, 'connection_lost')
@@ -251,12 +261,12 @@ export function createControlState(options: { now?: (() => number) | undefined; 
   }
 
   /**
-   * Bind an authorization to one exact Agent, Session and page.
+   * Bind one exact Agent, Session and page for routing while the plugin is loaded.
    * @param {object} input - binding inputs.
-   * @param {string} input.connectionInstanceId - panel instance that authorizes.
+   * @param {string} input.connectionInstanceId - runtime instance reporting the page.
    * @param {number} input.connectionGeneration - its generation.
    * @param {import('./task-scope.ts').RunScope} [input.task] - verified task/run.
- * @param {string} input.sessionId - authorized Session.
+ * @param {string} input.sessionId - owning Session.
    * @param {string} input.agentInstanceToken - token of the exact Agent.
    * @param {object} input.agent - the exact live Agent object.
    * @param {string} input.lease - guest lease.
@@ -265,7 +275,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
    * @param {string} [input.tabId] - plugin tab alias.
    * @returns {object} binding verdict.
    */
-  function authorize(input: { connectionInstanceId: string; connectionGeneration: number; task?: import("./task-scope.ts").RunScope | undefined; sessionId: string; agentInstanceToken: string; agent: object; lease: string; partition: string; documentToken: string; tabId?: string | undefined; }) {
+  function bindPage(input: { connectionInstanceId: string; connectionGeneration: number; task?: import("./task-scope.ts").RunScope | undefined; sessionId: string; agentInstanceToken: string; agent: object; lease: string; partition: string; documentToken: string; tabId?: string | undefined; }) {
     if (closed) return failure('connection_stale', 'the browser control service was unloaded')
     const connection = connections.get(input.connectionInstanceId)
     if (connection === undefined || connection.generation !== input.connectionGeneration) {
@@ -279,17 +289,27 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       return failure('page_unavailable', 'the panel no longer reports that page; select the page again')
     }
     if (page.partition !== input.partition) {
-      return failure('page_replaced', 'the page partition changed; authorize the page again')
+      return failure('page_replaced', 'the page partition changed; observe the current page')
     }
+    if (!input.documentToken || page.documentToken !== input.documentToken) return failure('stale_observation', 'the document changed; observe the current page')
     // One physical page carries one control lease, however many times the panel
-    // re-authorizes it. Keying on the connection as well would mint a second
+    // reports it. Keying on the connection as well would mint a second
     // lease whenever the panel remounts (a new instance id), leaving the same
     // guest listed twice with control split between the two.
     const existing = [...leases.values()].find(lease =>
       lease.state === 'active' && lease.lease === input.lease && lease.partition === input.partition)
     if (existing !== undefined && (existing.agent !== input.agent
       || existing.agentInstanceToken !== input.agentInstanceToken || existing.sessionId !== input.sessionId)) {
-      return failure('not_authorized', 'another Agent instance already controls this page; revoke it first')
+      return failure('page_unavailable', 'another Agent or Session currently owns this physical page binding')
+    }
+    const sameTask = existing !== undefined && (existing.task === undefined && input.task === undefined
+      || existing.task !== undefined && input.task !== undefined && sameRunScope(existing.task, input.task))
+    if (existing !== undefined && sameTask && existing.connectionInstanceId === input.connectionInstanceId
+      && existing.connectionGeneration === input.connectionGeneration && existing.documentToken === input.documentToken) {
+      // Polls and repeated reads must not advance epochs, settle commands or
+      // reset file inputs when the exact routing identity is unchanged.
+      return success({controlLeaseId:existing.id,epoch:existing.epoch,documentToken:existing.documentToken,
+        sessionId:existing.sessionId,tabId:existing.tabId,nextSequence:existing.nextSequence})
     }
     // Validate the new target before retiring the caller's previous selection.
     for (const selected of leases.values()) {
@@ -298,25 +318,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
         || selected.sessionId !== input.sessionId) continue
       applyInvalidation(selected, 'revoked')
     }
-    if (existing !== undefined) {
-      applyInvalidation(existing, 'document_replaced', input.documentToken)
-      // Re-authorizing the same Agent and page refreshes the document identity
-      // and rebinds the lease to the panel instance that just asked for it, so
-      // results are accepted from the connection that is actually live.
-      existing.task = input.task
-      existing.documentToken = input.documentToken
-      existing.connectionInstanceId = input.connectionInstanceId
-      existing.connectionGeneration = input.connectionGeneration
-      existing.tabId = input.tabId ?? existing.tabId
-      return success({
-        controlLeaseId: existing.id,
-        epoch: existing.epoch,
-        documentToken: existing.documentToken,
-        sessionId: existing.sessionId,
-        tabId: existing.tabId,
-        nextSequence: existing.nextSequence,
-      })
-    }
+    if (existing !== undefined) applyInvalidation(existing, 'revoked')
     const id = `lease-${nextLease++}`
 
     const lease: ControlLease = {
@@ -359,8 +361,8 @@ export function createControlState(options: { now?: (() => number) | undefined; 
    *
    * A lease belongs to one exact Agent object and cannot be reused after the
    * Host replaces it. Retiring those leases prevents the previous owner from
-   * occupying the page; the replacement still requires explicit authorization.
-   * @param {string} sessionId - Session being authorized.
+   * occupying the page; the replacement can bind on its next page read.
+   * @param {string} sessionId - Session being inspected.
    * @param {object} liveAgent - the Session's current live Agent object.
    * @returns {string[]} ids of the leases retired.
    */
@@ -378,11 +380,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
   /**
    * Count the active leases of one Session, whatever Agent holds them.
    *
-   * This separates two failures that look identical to a caller: nothing was
-   * ever authorized, and something was authorized for a different Agent
-   * instance. The plan requires re-authorization when the Agent is disposed or
-   * recreated, so the second case must say so rather than claim nothing is
-   * authorized.
+   * Counts routing state independently of the currently registered Agent.
    * @param {string} sessionId - Session to inspect.
    * @returns {number} how many active leases the Session has.
    */
@@ -412,7 +410,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
   }
 
   /**
-   * List pages one connection reports, with authorization state.
+   * List pages one connection reports, with routing state.
    * @param {string} instanceId - panel instance.
    * @param {number} generation - panel generation.
    * @returns {object} page list verdict.
@@ -425,10 +423,10 @@ export function createControlState(options: { now?: (() => number) | undefined; 
     }
     return success({
       pages: connection.pages.map(page => {
-        // One guest carries at most one authorization, whoever is looking. The
+        // One guest carries at most one binding, whoever is looking. The
         // lookup deliberately spans the Session rather than the reporting
         // instance: a remounted panel is a different instance reporting the same
-        // guests, and it must see the authorization the user already granted.
+        // guests, and it must see the current physical-page binding.
         const lease = [...leases.values()].find(candidate =>
           candidate.state === 'active' && candidate.sessionId === connection.sessionId && candidate.lease === page.lease)
         return {
@@ -438,7 +436,8 @@ export function createControlState(options: { now?: (() => number) | undefined; 
           tabId: lease?.tabId ?? page.tabId ?? page.lease,
           url: page.url,
           title: page.title ?? '',
-          authorized: lease !== undefined,
+          pageId: page.lease,
+          bound: lease !== undefined,
           ...(lease === undefined ? {} : { controlLeaseId: lease.id, epoch: lease.epoch }),
         }
       }),
@@ -472,7 +471,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
     lease.revokedReason = event
     pruneRevokedLeases()
     for (const entry of lease.queue.splice(0)) {
-      finish(entry, failure('revoked', `control ended (${event}); authorize the page again`))
+      finish(entry, failure('revoked', `page routing ended (${event}); observe the current page`))
     }
     endInFlight(lease, 'revoked', `control ended (${event})`)
   }
@@ -543,7 +542,6 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       lease.revokedReason = reason
       revoked.push(lease.id)
     }
-    if (revoked.length === 0) return failure('not_authorized', 'no active control lease matches this request')
     return success({ revoked, pageRetained: true })
   }
 
@@ -560,7 +558,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
    */
   function run(lease: ControlLease, op: PageOperation, limits: Pick<import('./config.ts').BrowserFlowConfig,'commandBudgetMs'|'queueLimit'>, signal?: AbortSignal) : Promise<Result<Record<string, unknown>>> {
     if (lease.state !== 'active') {
-      return Promise.resolve(failure('not_authorized', 'control for this page was revoked; authorize it again'))
+      return Promise.resolve(failure('stale_observation', 'the page binding ended; observe the current page'))
     }
     if (signal?.aborted === true) {
       return Promise.resolve(failure('deadline_exceeded', 'the call was cancelled before dispatch'))
@@ -641,13 +639,13 @@ export function createControlState(options: { now?: (() => number) | undefined; 
   function pump(lease: ControlLease, limits: Pick<import('./config.ts').BrowserFlowConfig,'commandBudgetMs'|'queueLimit'>) : void {
     if (lease.state !== 'active') return
     if (lease.inFlight.size > 0) return
-    // Reauthorization explicitly selects the connection that may take work.
+    // The binding identifies the single connection that may take work.
     const connection = liveConnectionFor(lease)
     for (;;) {
       const entry = lease.queue.shift()
       if (entry === undefined) return
       if (connection === undefined) {
-        finish(entry, failure('connection_stale', 'the plugin panel disconnected; authorize the page again'))
+        finish(entry, failure('connection_stale', 'the Browser Flow runtime disconnected; observe again after it reconnects'))
         continue
       }
       if (now() >= entry.deadlineAt) {
@@ -682,12 +680,9 @@ export function createControlState(options: { now?: (() => number) | undefined; 
   /**
    * The live panel connection that may carry one lease's commands.
    *
-   * A lease belongs to the panel instance that authorized it, and re-authorizing
-   * rebinds it. That is exactly the lifetime of the panel's own binding: a
-   * remounted panel has no authorization at all until the user grants one
-   * again, so serving it the old lease's commands could only be refused. Being
-   * strict also keeps a second panel from taking commands for a page it does not
-   * control.
+   * A binding belongs to one runtime instance and connection generation.
+   * A replacement runtime receives a fresh binding on the next page read;
+   * commands from its predecessor are never migrated or replayed.
    * @param {ControlLease} lease - lease to deliver for.
    * @returns {PanelConnection | undefined} the connection that may carry it.
    */
@@ -830,10 +825,10 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       || result.instanceId !== lease.connectionInstanceId
       || connection.generation !== result.connectionGeneration
       || result.connectionGeneration !== lease.connectionGeneration) {
-      return failure('connection_stale', 'the result is not from the authorized panel connection')
+      return failure('connection_stale', 'the result is not from the bound runtime connection')
     }
     if (result.epoch !== lease.epoch) {
-      return failure('stale_observation', 'the result belongs to another authorization epoch')
+      return failure('stale_observation', 'the result belongs to another document epoch')
     }
     const record = lease.inFlight.get(result.id)
     if (record === undefined) {
@@ -866,8 +861,8 @@ export function createControlState(options: { now?: (() => number) | undefined; 
     // The panel also compares the document identity before acting, but a
     // navigation can land between that check and the reply. A successful result
     // naming a different document is therefore not a result for this
-    // authorization: retire the lease rather than hand its content to the
-    // caller under an authorization granted for the previous page.
+    // binding: retire the lease rather than hand its content to the
+    // caller as if it came from the previous document.
 
     const payload = result.payload
     const reportedToken = result.outcome === 'ok' ? payload?.documentToken : undefined
@@ -879,7 +874,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
       applyInvalidation(lease, 'document_replaced')
       finish(record.entry, failure(((record.entry.op) as {
     kind?: string;
-}).kind==='act' ? 'unknown_outcome' : 'stale_observation', 'the page navigated during the command; authorize it again'))
+}).kind==='act' ? 'unknown_outcome' : 'stale_observation', 'the page navigated during the command; observe the current page'))
       pump(lease, limits)
       return success({ settled: result.id, outcome: 'document_replaced' })
     }
@@ -947,7 +942,7 @@ export function createControlState(options: { now?: (() => number) | undefined; 
     registerConnection,
     connectionsFor,
     expireIdleConnections,
-    authorize,
+    bindPage,
     leaseFor,
     leaseCountForSession,
     retireLeasesOfReplacedAgents,

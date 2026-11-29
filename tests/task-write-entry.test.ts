@@ -4,7 +4,7 @@ import { it } from 'node:test'
 import { taskHost } from './helpers/task-host.ts'
 
 it('refuses direct write queue entry without the task-owned durable attempt',async t=>{
-  const env=await taskHost(t);const task=(await env.task('a')).body.value.task;await env.authorize('a',task)
+  const env=await taskHost(t);const task=(await env.task('a')).body.value.task;await env.bind('a')
   const caller=expectOk(env.service.resolveCaller({agent:env.agents.get('session-a')}))
   const pending=env.service.dispatch(caller,{kind:'act',action:'click',target:{documentToken:'doc-a',elementRef:'el'}},new AbortController().signal)
   try{

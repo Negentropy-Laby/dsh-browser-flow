@@ -28,10 +28,10 @@ function ready() {
   const state = createControlState()
   const limits = resolveConfig({})
   state.registerConnection({
-    kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: 'session-1',
+    kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: 'session-1',
     panel: { instanceId: 'panel-a', pages: [page] },
   })
-  const authorized = state.authorize({
+  const authorized = state.bindPage({
     connectionInstanceId: 'panel-a', connectionGeneration: 1, sessionId: 'session-1',
     agentInstanceToken: 'token-1', agent,
     lease: page.lease, partition: page.partition, documentToken: page.documentToken, tabId: page.tabId,

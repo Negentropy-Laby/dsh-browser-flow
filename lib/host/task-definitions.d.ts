@@ -41,8 +41,8 @@ export type Profile = {
 };
 /** @param {unknown} value - identifier. @returns {value is string} bounded portable identifier. */
 export declare const localId: (value: unknown) => value is string;
-/** @param {unknown} value - origin list. @returns {value is string[]} exact HTTP(S) origins. */
-export declare function validOrigins(value: unknown): value is string[];
+/** Exact task-scope origins. Only definition-free generic tasks may omit this restriction. */
+export declare function validOrigins(value: unknown, allowEmpty?: boolean): value is string[];
 /** @param {unknown} raw - durable declaration. @returns {Definition} validated local data, never executable modules. */
 export declare function validateDefinition(raw: unknown): Definition;
 /** @param {string} configured - absolute config or empty. @param {Profile | undefined} profile - actual dsh profile. @returns {string | undefined} root independent of CWD and package location. */

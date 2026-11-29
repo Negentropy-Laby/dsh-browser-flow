@@ -1,6 +1,12 @@
 # Generic exploration contract
 
-Priority: P0 (G1). Browser Flow v4, journal generation 2, kernel v5, RPC v2.
+Priority: P0 (G1). Browser Flow v5, journal generation 2, kernel v5, RPC v2.
+
+The plugin lifecycle enables browser capability. Session pages bind automatically
+on page reads or explicit file input; browser-control and page approval are not
+part of the exploration loop. Polling cannot create a binding. Task scope,
+document freshness, command ownership and unknown-write blocking remain Host
+checks. See [plugin-level control](plugin-level-control.md).
 
 The ARTEX reference separates goals, semantic intents, facts, hints and assets.
 A semantic intent can contain several browser attempts. The Host owns the journal,

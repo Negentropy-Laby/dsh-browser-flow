@@ -21,7 +21,7 @@ export function fixturePrimitives(React:Pick<ReactLike,'createElement'>):object 
 /** @param t - owns restoration. @returns Installed stylesheet handles without a browser dependency. */
 export function styleDocument(t:import('node:test').TestContext){
  const previous=Object.getOwnPropertyDescriptor(globalThis,'document'),tags:{dataset:Record<string,string>;textContent:string;remove:()=>void}[]=[]
- const document={createElement(){const tag={dataset:{},textContent:'',remove(){const i=tags.indexOf(tag);if(i>=0)tags.splice(i,1)}};return tag},head:{appendChild(tag:typeof tags[number]){tags.push(tag)}}}
+ const document={querySelectorAll:()=>[],createElement(){const tag={dataset:{},textContent:'',remove(){const i=tags.indexOf(tag);if(i>=0)tags.splice(i,1)}};return tag},head:{appendChild(tag:typeof tags[number]){tags.push(tag)}}}
  Object.defineProperty(globalThis,'document',{value:document,configurable:true,writable:true})
  t.after(()=>{if(previous)Object.defineProperty(globalThis,'document',previous);else Reflect.deleteProperty(globalThis,'document')})
  return tags

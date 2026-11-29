@@ -166,13 +166,13 @@ it('rejects corrupt fragments and unowned complete JSON before returning detail'
  }
 })
 it('overlays current page validity from Host control and reevaluates it after withdrawal',async t=>{
- const env=await taskHost(t);await env.task('a');await env.authorize('a')
+ const env=await taskHost(t);await env.task('a');await env.bind('a')
  const store=env.service.tasks,access=present(store.current('session-a'))
  await store.asset(access,'page',{documentToken:'old-document'})
  await store.asset(access,'page',{documentToken:env.page('a').documentToken})
  await store.asset(access,'file',{})
  const view=await store.view(access,50000),assets=expectList(expectRecord(view.technical_law_index).assets).map(expectRecord)
- assert.equal(assets[0].validity,'historical');assert.equal(assets[1].validity,'current_authorized_document');assert.equal(assets[2].documentToken,undefined);assert.equal(assets[2].validity,undefined)
+ assert.equal(assets[0].validity,'historical');assert.equal(assets[1].validity,'current_bound_document');assert.equal(assets[2].documentToken,undefined);assert.equal(assets[2].validity,undefined)
  assert.deepEqual(assets,expectRecord(view.active_context).recentAssets)
  await env.tool('a','browser_release')
  const after=await store.view(access,50000)

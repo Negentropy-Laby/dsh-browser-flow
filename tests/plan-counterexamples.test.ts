@@ -25,7 +25,7 @@ function ready(pages: import('../src/state.ts').PanelPage[], instanceId: string 
   const state = createControlState()
   const limits = resolveConfig({})
   const registered = state.registerConnection({
-    kind: 'hello', protocolVersion: 4, connectionGeneration: 1, sessionId: 'session-1',
+    kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: 'session-1',
     panel: { instanceId, pages },
   })
   assert.equal(registered.ok, true)
@@ -40,7 +40,7 @@ function ready(pages: import('../src/state.ts').PanelPage[], instanceId: string 
  * @returns {object} the authorization verdict.
  */
 function grant(state: ReturnType<typeof createControlState>, page: import('../src/state.ts').PanelPage, instanceId: string = 'panel-1') {
-  return state.authorize({
+  return state.bindPage({
     connectionInstanceId: instanceId, connectionGeneration: 1, sessionId: 'session-1',
     agentInstanceToken: 'token-1', agent,
     lease: page.lease, partition: page.partition, documentToken: page.documentToken, tabId: page.tabId,
@@ -112,8 +112,8 @@ describe('two guests on the same address stay distinct', () => {
     assert.equal(listed.ok, true)
     assert.equal(listed.value.pages.length, 2, 'the two guests are two candidates, not one')
     const byLease = new Map(listed.value.pages.map(page => [page.lease, page]))
-    assert.equal(present(byLease.get('guest-1')).authorized, true)
-    assert.equal(present(byLease.get('guest-2')).authorized, false, 'the identical address does not inherit the grant')
+    assert.equal(present(byLease.get('guest-1')).bound, true)
+    assert.equal(present(byLease.get('guest-2')).bound, false, 'the identical address does not inherit the grant')
   })
 
   it('refuses a second authorization that names the other guest', () => {

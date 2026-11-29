@@ -180,36 +180,13 @@ export function classifyThrow(failure: unknown) : {
 }
 
 /**
- * Whether one candidate page can be told apart from the others.
+ * Refuse a command that does not address the runtime's current automatic binding.
  *
- * The plan requires that a user authorizing a page can identify the physical
- * page they are granting, and that authorization is refused when they cannot.
- * The panel shows the address, the title and the page alias, so those three are
- * exactly what the user has to go on: two rows matching in all three look the
- * same on screen, and picking one would grant an unspecified physical page.
- * @param {readonly object[]} pages - candidate pages the panel offers.
- * @param {object} target - the page the user picked.
- * @returns {object[]} the other candidates that render identically to it.
- */
-export function indistinguishableFrom<T extends {lease?:string;url?:string;title?:string;tabId?:string}>(pages: readonly T[], chosen: {lease?:string;url?:string;title?:string;tabId?:string}) : T[] {
-  return pages.filter(page => {
-    if (page.lease === chosen.lease) return false
-    return (page.url ?? '') === (chosen.url ?? '')
-      && (page.title ?? '') === (chosen.title ?? '')
-      && (page.tabId ?? '') === (chosen.tabId ?? '')
-  })
-}
-/**
- * Refuse a command that does not address the authorization this panel holds.
- *
- * The Host decides what to dispatch; this decides whether *this* panel may run
- * it. Without this check a command minted for one authorization would execute
- * against whatever page the panel is bound to now, which after a second
- * authorization is a different object entirely. Echoing the command's fields
- * back in the result proves nothing; comparing them before the page is touched
- * is what closes the gap.
+ * A valid command for a previous page cannot execute against a new guest merely
+ * because both are discovered by the same plugin. Identity is checked before
+ * entering the page, independently of how the UI is mounted.
  * @param {object} command - command envelope taken from the Host.
- * @param {object | undefined} binding - the authorization this panel holds.
+ * @param {object | undefined} binding - the automatic binding this runtime holds.
  * @param {number} generation - this panel's connection generation.
  * @returns {{ outcome: string, error: { code: string, message: string } } | undefined} a refusal, or undefined to proceed.
  */
@@ -221,12 +198,12 @@ export function refuseCommand(envelope: {task?:unknown;op?:{pagePolicy?:object};
     };
 } | undefined {
   if (held === undefined) {
-    return { outcome: 'failed', error: { code: 'not_authorized', message: 'no page is authorized in this panel' } }
+    return { outcome: 'failed', error: { code: 'page_unavailable', message: 'this Session has no current page binding' } }
   }
-  if (!validRunScope(envelope.task) || !validRunScope(held.task) || !sameRunScope(envelope.task,held.task)) return {outcome:'failed',error:{code:'task_scope_mismatch',message:'command task/run differs from the user-bound task'}}
+  if (!validRunScope(envelope.task) || !validRunScope(held.task) || !sameRunScope(envelope.task,held.task)) return {outcome:'failed',error:{code:'task_scope_mismatch',message:'command task/run differs from the current task'}}
   if(held.pagePolicy && (!samePolicy(envelope.op?.pagePolicy,held.pagePolicy)))return {outcome:'failed',error:{code:'task_scope_mismatch',message:'command omitted or changed the task site policy'}}
   if (envelope.leaseId !== held.controlLeaseId) {
-    return { outcome: 'failed', error: { code: 'not_authorized', message: 'the command is for another authorization' } }
+    return { outcome: 'failed', error: { code: 'page_replaced', message: 'the command is for another page binding' } }
   }
   if (envelope.connectionGeneration !== generation) {
     return { outcome: 'failed', error: { code: 'connection_stale', message: 'the command is for an earlier panel connection' } }
@@ -263,9 +240,8 @@ export function capToBudget(operation: PageOperation, remainingMs: number, margi
  * Name the invalidation event a document change represents.
  *
  * A navigation within the same origin replaces the document but keeps the
- * trust domain; a cross-origin navigation is the case that must not inherit the
- * previous authorization.
- * @param {string | undefined} before - the address the user authorized.
+ * task site; cross-origin navigation requires a fresh automatic binding.
+ * @param {string | undefined} before - the previously bound address.
  * @param {string | undefined} after - the address now in the guest.
  * @returns {'same_origin_navigation' | 'cross_origin_navigation'} the event to report.
  */

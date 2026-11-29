@@ -95,15 +95,14 @@ async function main(){
   const mounted = context.plugin({inject:plugin.inject,apply:(ctx:import('../src/index.ts').HostContext)=>plugin.apply(ctx,{localTasksDir:join(scratch,'tasks')})})
   await mounted
   assert.equal(registeredTools(context.tools).filter((row)=>row.name.startsWith('browser_')).length,6);assert.equal(routes.size,7);checks.push('six tools and seven routes')
-  async function post(path:string,body:object){const response=await routes.get('/api/browser-flow/'+path).fetch(new Request('http://fixture.test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:4,...body})}));const value=await response.json();assert.equal(value.ok,true,JSON.stringify(value));return value.value}
+  async function post(path:string,body:object){const response=await routes.get('/api/browser-flow/'+path).fetch(new Request('http://fixture.test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({protocolVersion:5,...body})}));const value=await response.json();assert.equal(value.ok,true,JSON.stringify(value));return value.value}
   const outputs:Record<string,unknown>={}
   for(const id of ['a','b'] as const){
    const sessionId='graph-'+id,instanceId='panel-'+id
    const page={lease:'synthetic-guest-'+id,partition:'synthetic-'+id,documentToken:'document-'+id,url:'https://'+id+'.example/fixture'}
    await post('hello',{kind:'hello',connectionGeneration:1,sessionId,panel:{instanceId,pages:[page]}})
-   const task=await post('authorize',{instanceId,connectionGeneration:1,sessionId,taskOperation:'create',spec:{workflowRef:'generic',goal:'Synthetic graph '+id,origins:['https://'+id+'.example'],criteria:['A free criterion stays unverified']}})
+   const task=await post('task',{instanceId,connectionGeneration:1,sessionId,taskOperation:'create',spec:{workflowRef:'generic',goal:'Synthetic graph '+id,origins:['https://'+id+'.example'],criteria:['A free criterion stays unverified']}})
    if(id==='a')firstScope=task.task
-   await post('authorize',{instanceId,connectionGeneration:1,sessionId,...page})
    const result=await present(context.tools.get('browser_observe')).execute({view:'task'},{agent:agents.get(sessionId),signal:new AbortController().signal})
    assert.equal(result.ok,true);assert.equal(expectRecord(expectRecord(expectRecord(result.value).active_context).graph).status,'ready',JSON.stringify(result))
    assert.equal(expectRecord(expectRecord(expectRecord(result.value).active_context).graph).kernelVersion,'5')
@@ -129,14 +128,14 @@ async function main(){
    assert.equal(expectRecord(expectRecord(original.data).resourceIdentity).snapshotKind,'observation')
    checks.push(`Windows ${id} Host owns ordinary observation flags in results and original snapshots`)
    assert.equal((await present(context.tools.get('browser_release')).execute({},exec)).ok,true)
-   assert.equal(expectFailure(await present(context.tools.get('browser_observe')).execute({},exec)).code,'not_authorized')
-   assert.equal(expectFailure(await present(context.tools.get('browser_act')).execute({action:'click',documentToken:page.documentToken,elementRef:'synthetic-element'},exec)).code,'not_authorized')
+   assert.equal((await post('poll',{instanceId,connectionGeneration:1,sessionId,pages:[page]})).binding,null,'idle polling cannot restore the released binding')
+   assert.equal(expectFailure(await present(context.tools.get('browser_act')).execute({action:'click',documentToken:page.documentToken,elementRef:'synthetic-element'},exec)).code,'stale_observation')
    const waiting=await present(context.tools.get('browser_act')).execute({action:'await_user',wait:{kind:'other_user_input',reason:'Synthetic wait '+id,resumeCondition:'An actual new user response'}},{agent:agents.get(sessionId),signal:new AbortController().signal})
    assert.equal(waiting.ok,true)
    const view=await present(context.tools.get('browser_observe')).execute({view:'task'},{agent:agents.get(sessionId),signal:new AbortController().signal})
    assert.equal(expectRecord(expectRecord(expectRecord(expectOk(view)).active_context).waiting).reason,'Synthetic wait '+id)
   }
-  assert.ok(!JSON.stringify(outputs.b).includes(firstScope.taskId));checks.push('actual Windows managed Go workers','task isolation','Host criteria remain unverified','Agent tool waits','release independent of graph','released synthetic binding rejects reads and writes')
+  assert.ok(!JSON.stringify(outputs.b).includes(firstScope.taskId));checks.push('actual Windows managed Go workers','task isolation','Host criteria remain unverified','Agent tool waits','release independent of graph','released synthetic binding stays detached and rejects stale writes')
   checks.push('both dual views and Host coverage through mounted Windows tools','new detail continuations require projection identity')
   const readA=()=>present(context.tools.get('browser_observe')).execute({view:'task'},{agent:agents.get('graph-a'),signal:new AbortController().signal})
   const before=await readA(),count=owned.length
@@ -253,8 +252,7 @@ async function main(){
    agents.set(sessionId,agent)
    const page={lease:'generic-guest-'+suffix,partition:'generic-partition-'+suffix,documentToken:'generic-document-'+suffix,url:'https://'+suffix+'.example/neutral'}
    await post('hello',{kind:'hello',connectionGeneration:1,sessionId,panel:{instanceId,pages:[page]}})
-   await post('authorize',{instanceId,connectionGeneration:1,sessionId,taskOperation:'create',spec:{goal:'Establish a synthetic outcome',origins:['https://'+suffix+'.example']}})
-   await post('authorize',{instanceId,connectionGeneration:1,sessionId,...page})
+   await post('task',{instanceId,connectionGeneration:1,sessionId,taskOperation:'create',spec:{goal:'Establish a synthetic outcome',origins:['https://'+suffix+'.example']}})
    const exec={agent,signal:new AbortController().signal}
    const tool=async(name:string,args:Record<string,unknown>)=>expectRecord(expectOk(await present(context.tools.get(name)).execute(args,exec)))
    let request=0

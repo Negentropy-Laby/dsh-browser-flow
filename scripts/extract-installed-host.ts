@@ -2,7 +2,7 @@
  * Extract the installed Host packages needed for the loadability proof.
  *
  * Reads `resources/app.asar` directly (no asar tool required) and copies only
- * the transitive closure of the two entry packages the proof imports, so the
+ * the transitive closure of the Host and installer entry packages the proof imports, so the
  * evidence stays small while remaining byte-identical to the installed build.
  *
  * Usage: `node --import tsx/esm scripts/extract-installed-host.ts <app.asar path> [output dir]`
@@ -30,7 +30,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const defaultOut = join(root, '.evidence', 'installed-host')
 
 /** Packages the proof imports directly; their dependencies are followed. */
-const ENTRIES = ['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools']
+const ENTRIES = ['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-app-boot']
+/** Older tool services own their registry; newer carriers package this plugin separately. */
+const OPTIONAL_ENTRIES = ['@deepseek-ai/dsh-tool-registry-native']
 
 /**
  * Read one asar archive into a path → bytes map plus its root header.
@@ -73,7 +75,7 @@ function manifestOf(archive:ReturnType<typeof openAsar>, packageName:string) {
 export function closure(archive:ReturnType<typeof openAsar>) {
   const seen = new Set<string>()
   const missing = new Set<string>()
-  const queue = [...ENTRIES]
+  const queue = [...ENTRIES, ...OPTIONAL_ENTRIES.filter(name => manifestOf(archive, name) !== undefined)]
   while (queue.length > 0) {
     const name = queue.shift()!
     if (seen.has(name)) continue
@@ -86,9 +88,10 @@ export function closure(archive:ReturnType<typeof openAsar>) {
       ...manifest.optionalDependencies ?? {},
     }
     for (const dependency of Object.keys(dependencies)) {
-      if (dependency.startsWith('@deepseek-ai/') || dependency === 'cosmokit' || dependency === 'schemastery') {
-        queue.push(dependency.startsWith('@deepseek-ai/') ? dependency : `@deepseek-ai/${dependency}`)
-      }
+      // The installer also imports ordinary npm packages (for example semver).
+      // Keep those archive bytes instead of resolving a different local copy.
+      const legacyAlias = dependency === 'cosmokit' || dependency === 'schemastery'
+      queue.push(legacyAlias && manifestOf(archive, dependency) === undefined ? `@deepseek-ai/${dependency}` : dependency)
     }
   }
   return { packages: [...seen].sort(), missing: [...missing].sort() }
@@ -138,7 +141,8 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
     electronVersion: existsSync(join(dirname(dirname(archivePath)), 'version'))
       ? readFileSync(join(dirname(dirname(archivePath)), 'version'), 'utf8').trim() : null,
     packages,
+    missingPackages: missing,
   }, undefined, 2)}\n`)
   process.stdout.write(`installed-host: ${String(packages.length)} packages, ${String(written)} files -> ${out}\n`)
-  if (missing.length > 0) process.stdout.write(`installed-host: unresolved optional packages: ${missing.join(', ')}\n`)
+  if (missing.length > 0) process.stdout.write(`installed-host: missing entry or dependency packages; extraction is incomplete: ${missing.join(', ')}\n`)
 }
