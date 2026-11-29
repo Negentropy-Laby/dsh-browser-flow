@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import {existsSync} from 'node:fs'
 import {mkdtemp, readdir, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join, dirname} from 'node:path'
+import {join, dirname,resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {it} from 'node:test'
 import {BrowserFlowService} from '../src/index.ts'
 import {resolveConfig} from '../src/config.ts'
@@ -27,7 +28,7 @@ async function fixture(t: import('node:test').TestContext) {
   const service = new BrowserFlowService(ctx, resolveConfig({localTasksDir: join(root, 'tasks')}))
   service.start()
   t.after(async () => { await service.close(); await rm(root, {recursive: true, force: true}) })
-  return {root, agent, agents, tools, service}
+  return {root, agent, agents, tools, service,ctx}
 }
 
 function request(route: string, body: object) {
@@ -351,4 +352,105 @@ it('lists only redacted current-session metadata before binding a task',async t=
   assert.deepEqual(pages.map(page=>page.pageId).sort(),['one','two'])
   for(const page of pages){assert.deepEqual(Object.keys(page).sort(),['pageId','title','url']);assert.ok(!String(page.url).includes('private'))}
   assert.equal((await service.tasks.readBinding(agent.id)).kind,'absent')
+})
+
+it('sends one normal follow-up only after a durable task exists and keeps retries read-only',async t=>{
+  const {agent,post,propose,service}=await proposalPanel(t)
+  const deliveries:string[]=[]
+  Object.assign(agent,{followup(message:{role:string;content:{text:string}[]}) {
+    assert.equal(message.role,'user')
+    const access=service.tasks.current(agent.id)!
+    assert.ok(existsSync(join(service.tasks.openTask(access).dir,'proposal-start.json')))
+    deliveries.push(message.content[0].text)
+  }})
+  const result=await propose('Check the evidence')
+  assert.ok(result.ok)
+  const proposalId=(result.value as TaskProposalAccepted).proposalId
+  const replies=await Promise.all([post('create',{proposalId}),post('create',{proposalId})])
+  assert.ok(replies.every(reply=>reply.ok&&reply.value.proposalDelivery==='notified'))
+  assert.equal(deliveries.length,1)
+  assert.match(deliveries[0],/browser_observe/)
+  const access=service.tasks.current(agent.id)!
+  await service.tasks.revise(access,{newRun:true})
+  assert.ok((await post('create',{proposalId})).ok)
+  assert.equal(deliveries.length,1)
+})
+
+it('recovers an uncertain delivery after restart without starting another turn',async t=>{
+  const {agent,post,propose,service,root,ctx}=await proposalPanel(t)
+  let calls=0
+  Object.assign(agent,{followup(){calls++;throw new Error('unknown delivery result')}})
+  const reply=await propose('Recover the task');assert.ok(reply.ok)
+  const proposalId=(reply.value as TaskProposalAccepted).proposalId
+  const created=await post('create',{proposalId})
+  assert.equal(created.value.proposalDelivery,'unknown')
+  await service.close()
+  const restored=new BrowserFlowService(ctx,resolveConfig({localTasksDir:join(root,'tasks')}))
+  restored.start()
+  try{
+    assert.equal((await restored.handleHello(request('/api/browser-flow/hello',{kind:'hello',sessionId:agent.id,connectionGeneration:2,panel:{instanceId:'restored',pages:[]}}))).status,200)
+    const retry=await restored.handleTask(request('/api/browser-flow/task',{sessionId:agent.id,instanceId:'restored',connectionGeneration:2,taskOperation:'create',proposalId}))
+    const body=await retry.json()
+    assert.ok(body.ok,JSON.stringify(body))
+    assert.equal(body.value.task.taskId,created.value.task.taskId)
+    assert.equal(body.value.proposalDelivery,'unknown')
+    assert.equal(calls,1)
+  }finally{await restored.close()}
+})
+
+it('returns a usable task when the live Host has no wake method',async t=>{
+  const {post,propose}=await proposalPanel(t)
+  const result=await propose('Manual continuation');assert.ok(result.ok)
+  const proposalId=(result.value as TaskProposalAccepted).proposalId
+  const reply=await post('create',{proposalId})
+  assert.equal(reply.value.proposalDelivery,'manual')
+  assert.equal(reply.value.state,'active')
+})
+
+const loopSource=resolve(process.env.DSH_CHECKOUT??'../deepseek-harness','packages/core/agent-loop/src/agent.ts')
+for(const phase of ['idle','running'])it(`the selected Harness queues a proposal follow-up on the next turn while ${phase}`,{skip:!existsSync(loopSource)},async t=>{
+  const {agent,post,propose}=await proposalPanel(t)
+  const {ReactLoopAgent}=await import(pathToFileURL(loopSource).href)
+  const insertions:{target:string;messages:{role:string;id:string;content:{type:string;text:string}[]}[]}[]=[]
+  let wakes=0
+  const receiver={
+    phase:{kind:phase,abort:new AbortController()},send:ReactLoopAgent.prototype.send,
+    inbox:{splice(target:string,_index:number,_remove:number,messages:typeof insertions[number]['messages']){insertions.push({target,messages})}},
+    wakeDriver(){wakes++},
+  }
+  Object.assign(agent,{followup:ReactLoopAgent.prototype.followup.bind(receiver)})
+  const result=await propose('Inspect current page');assert.ok(result.ok)
+  const receipt=await post('create',{proposalId:(result.value as TaskProposalAccepted).proposalId})
+  assert.equal(receipt.value.proposalDelivery,'notified')
+  assert.equal(wakes,1)
+  assert.equal(insertions.length,1);assert.equal(insertions[0].target,'next-turn')
+  assert.equal(insertions[0].messages.length,1)
+  const [message]=insertions[0].messages
+  assert.equal(message.role,'user');assert.match(message.id,/^[a-f0-9-]{36}$/)
+  assert.equal(message.content[0].type,'text');assert.match(message.content[0].text,/browser_observe/)
+})
+
+it('keeps a created task usable when its Agent is replaced before notification',async t=>{
+  const {service,agents,agent,propose,post}=await proposalPanel(t)
+  const send=()=>assert.fail('a replaced Agent must never be notified')
+  Object.assign(agent,{followup:send})
+  const original=service.tasks.deliverProposal.bind(service.tasks)
+  service.tasks.deliverProposal=(access,notify)=>{
+    agents.set(agent.id,{...agent,session:{id:agent.id}})
+    return original(access,notify)
+  }
+  const result=await propose('Keep task ownership');assert.ok(result.ok)
+  const reply=await post('create',{proposalId:(result.value as TaskProposalAccepted).proposalId})
+  assert.ok(reply.ok);assert.equal(reply.value.proposalDelivery,'manual')
+})
+
+it('does not release a pending confirmation while storage cannot be checked',async t=>{
+  const {service,post,propose}=await proposalPanel(t)
+  const result=await propose('Read');assert.ok(result.ok)
+  const proposalId=(result.value as TaskProposalAccepted).proposalId
+  const read=service.tasks.readBinding.bind(service.tasks)
+  service.tasks.readBinding=async()=>({kind:'unavailable',message:'private storage unavailable'})
+  try{assert.equal((await post('check-proposal',{proposalId})).error.code,'task_unavailable')}
+  finally{service.tasks.readBinding=read}
+  assert.notEqual((await post('check-proposal',{proposalId})).value.taskProposal.proposalId,proposalId)
 })

@@ -30,6 +30,7 @@ export function activeTaskState(state:string):boolean{return state==='active'}
 /** @param input - current task-scoped values and explicit user callbacks. @returns A compact single-column presentation with no effects or business authority. */
 export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createElement'];ui:PanelUi;t:(key:string)=>string;model:PanelViewModel;actions:PanelViewActions}):unknown {
  const button=ui.button,task=m.task,known=task?states[task.state]:undefined,waiting=task?.active_context?.waiting
+ const taskStateLabel=task?.state==='active'&&task.proposalDelivery&&task.proposalDelivery!=='running'?'taskCreated':known?.key??'stateUnknown'
  const unavailable=m.taskBinding==='unavailable',proposal=task?undefined:m.taskProposal
  const canProvide=!!task&&['active','awaiting_user'].includes(task.state)&&!task.writeBlocked&&!m.stopped
  const editable=!!task&&activeTaskState(task.state)&&!task.writeBlocked&&!m.stopped,stale=!!task&&!!m.editing&&!sameRunScope(m.editing,task.task)
@@ -75,8 +76,9 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
   stale?h('div',{className:'bf-notice',role:'alert'},h('p',null,t('draftChanged')),action('reloadDraft',a.reloadDraft,m.busy)):null,
   h('div',{className:'bf-actions'},task?action('task-revise',()=>a.task('revise'),m.busy||stale||!editable||!m.connected,true):action('task-create',()=>a.task('create'),m.busy||!m.connected||unavailable||proposal?.state==='confirming',true),task?action('cancelEdit',a.cancelEdit,m.busy):action('task-open',()=>a.task('open'),m.busy||!m.connected)))
  const taskPanel=h('section',{'data-browser-flow-task':'',className:'bf-section'},
-  h('div',{className:'bf-section-heading'},h('h4',null,t('taskTitle')),task?ui.tag(known?.tone??'warning',t(known?.key??'stateUnknown')):unavailable?ui.tag('danger',t('stateUnavailable')):ui.tag('neutral',t('stateUnbound'))),
+  h('div',{className:'bf-section-heading'},h('h4',null,t('taskTitle')),task?ui.tag(known?.tone??'warning',t(taskStateLabel)):unavailable?ui.tag('danger',t('stateUnavailable')):ui.tag('neutral',t('stateUnbound'))),
   task?h('div',{'data-browser-flow-task-identity':'',className:'bf-task-goal'},task.goal):unavailable?h('p',{className:'bf-notice bf-critical',role:'alert'},t('taskBindingUnavailable')):h('p',{className:'bf-secondary'},t('taskMissing')),
+  task?.proposalDelivery&&task.state==='active'?h('p',{'data-browser-flow-delivery':task.proposalDelivery,role:'status'},t('delivery_'+task.proposalDelivery)):null,
   proposalPanel,
   !task&&!proposal||m.editing?taskForm:null,
   task?h('div',{className:'bf-actions'},action('editTask',m.editing?a.cancelEdit:a.edit,m.busy||!editable||!m.connected),h('div',{'data-browser-flow-disclosure':'task'},ui.disclosure({title:t('taskActions'),open:m.moreOpen,onToggle:a.toggleMore,children:h('div',{className:'bf-actions'},action('task-cancel',()=>a.task('cancel'),['cancelled','handed_off','completed'].includes(task.state)),action('task-finish',()=>a.task('finish'),['cancelled','handed_off','completed'].includes(task.state)))}))):null)

@@ -57,6 +57,8 @@ New generic tasks use generation 3. Supply goal_ids from list_goals on every add
 
 ## Agent-proposed tasks
 
-Reload both Host and Client to use the seventh tool, `browser_task_propose`. In a Session without a task, the Agent can propose a goal and exact origins. The user can confirm or dismiss the proposal in the panel. Confirmation creates the task from the stored specification. The first explicit page read uses the existing automatic binding. See the [task proposal guide](upgrade-guide/v0.1.0/task-proposal/guide.md).
+Reload both Host and Client to use the seventh tool, `browser_task_propose`. In a Session without a task, the Agent can propose a goal, completion criteria, text constraints and optional exact origins. The user can edit, confirm or dismiss the proposal in the panel. Confirmation creates the task from the stored specification. The first explicit page read uses the existing automatic binding. See the [task proposal guide](upgrade-guide/v0.1.0/task-proposal/guide.md).
 
 If a confirmation response is lost, choose **Check creation result** in the panel. A pending proposal receives a fresh identity so that an earlier delayed request cannot create the task. A completed confirmation opens the current revision of the Session's task.
+
+**Confirm and start** creates the reviewed specification, then queues one normal follow-up for the same live Agent to read its task. The panel distinguishes notification from observed task activity. If the Agent was replaced or the Host lacks follow-up support, continue in the Session. After interrupted delivery, check the conversation before continuing. A duplicate confirmation opens the same task without dispatching a second turn.

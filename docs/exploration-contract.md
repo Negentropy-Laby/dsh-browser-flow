@@ -8,7 +8,7 @@ part of the exploration loop. Polling cannot create a binding. Task scope,
 document freshness, command ownership and unknown-write blocking remain Host
 checks. See [plugin-level control](plugin-level-control.md).
 
-Before a task exists, the Agent can offer the goal and exact origins through `browser_task_propose`. Panel confirmation binds the new task to the Session using the specification held by the Host.
+Before a task exists, the Agent can offer the goal, mandatory completion criteria, text constraints and optional exact origins through `browser_task_propose`. Panel confirmation binds the new task to the Session using the specification held by the Host.
 
 The ARTEX reference separates goals, semantic intents, facts, hints and assets.
 A semantic intent can contain several browser attempts. The Host owns the journal,

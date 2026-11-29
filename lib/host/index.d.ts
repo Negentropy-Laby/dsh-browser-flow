@@ -1,4 +1,17 @@
+interface ProposalMessage {
+    readonly id: string;
+    readonly role: 'user';
+    readonly source: {
+        readonly kind: 'user';
+    };
+    readonly content: readonly {
+        readonly type: 'text';
+        readonly text: string;
+    }[];
+}
 export type LiveAgent = {
+    followup?: (message: ProposalMessage) => void;
+    status?: string;
     id: string;
     session?: {
         id?: string;
@@ -441,6 +454,7 @@ export declare class BrowserFlowService {
             id: string;
             stopBoundary: string;
         } | null;
+        proposalDelivery?: string | undefined;
     } | {
         businessVerdict: string;
         writeBlocked: boolean;
@@ -673,6 +687,7 @@ export declare class BrowserFlowService {
             id: string;
             stopBoundary: string;
         } | null;
+        proposalDelivery?: string | undefined;
     }>;
     /** @param {ResolvedCaller} caller - tool caller. @param  result - owned canonical result. @returns  task identity/state attached without reading any other task. */
     annotate<T extends object>(caller: ResolvedCaller, result: Result<T>): {

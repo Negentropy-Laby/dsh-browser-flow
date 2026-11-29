@@ -23,7 +23,15 @@ export type TaskEvent = {
     data: Record<string, unknown>;
     hash: string;
 };
+export interface ProposalStart {
+    proposalId: string;
+    taskId: string;
+    runId: string;
+    state: 'unknown' | 'manual' | 'notified';
+    observedBy?: object;
+}
 export type TaskData = {
+    proposalStart?: ProposalStart;
     derivedIndex?: import("./task-exploration.ts").TaskDerivedIndex;
     manifest: Manifest;
     snapshot?: import("./task-definitions.ts").DefinitionSnapshot;
@@ -109,7 +117,11 @@ export declare class TaskStore {
     /** @template T @param {() => Promise<T>} operation - serialized mutation. @returns {Promise<T>} operation result. */
     serial<T>(operation: () => Promise<T>): Promise<T>;
     /** @param {string} sessionId - caller's verified Session. @param {unknown} raw - user task declaration. @returns {Promise<TaskAccess>} newly created task, permanently owned by this Session. */
-    create(sessionId: string, raw: unknown): Promise<TaskAccess>;
+    create(sessionId: string, raw: unknown, proposalId?: string): Promise<TaskAccess>;
+    /** Only the original creator may dispatch. Recovered confirmations only read these receipts. */
+    deliverProposal(access: TaskAccess, notify: () => boolean): Promise<void>;
+    /** Load receipt files solely for display and idempotent acknowledgement after restart. */
+    private readProposalStart;
     /** @param {TaskData} data - owned data. @returns {TaskAccess} unforgeable in-process capability. */
     access(data: TaskData): TaskAccess;
     /** @param {string} sessionId - actual caller. @param {unknown} [requested] - optional scope to compare, never an authority source. @returns {Promise<TaskAccess>} verified current ownership. */

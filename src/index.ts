@@ -3,7 +3,15 @@ import {taskAsset} from './task-exploration.ts'
 import {taskFileMode} from './task-scope.ts'
 import { pageIdentity, fileIdentity, eventResourceDescriptor } from './task-resources.ts'
 
+interface ProposalMessage {
+  readonly id:string
+  readonly role:'user'
+  readonly source:{readonly kind:'user'}
+  readonly content:readonly {readonly type:'text';readonly text:string}[]
+}
 export type LiveAgent = {
+    followup?:(message:ProposalMessage)=>void;
+    status?:string;
     id: string;
     session?: { id?:string; vars?: Record<string, unknown> };
 };
@@ -285,8 +293,25 @@ closing: Promise<void> | undefined;
    * @returns Task capability created exactly once, or a refusal.
    */
   async confirmTaskProposal(sessionId: string, agentToken: string, proposalId: string): Promise<Result<import('./task-store.ts').TaskAccess>> {
-    const receipt = await this.proposals.confirm(sessionId, agentToken, proposalId, spec => this.tasks.create(sessionId, spec))
-    if (!receipt.ok) return receipt
+    const agent=this.ctx.agents?.get(sessionId)
+    const receipt = await this.proposals.confirm(sessionId, agentToken, proposalId, async spec=>{
+      const access=await this.tasks.create(sessionId,spec,proposalId)
+      await this.tasks.deliverProposal(access,()=>{
+        if(this.closed||this.taskTransitions.has(sessionId)||!agent?.followup||this.ctx.agents?.get(sessionId)!==agent||this.tokenOf(agent)!==agentToken)return false
+        const message:ProposalMessage={id:randomUUID(),role:'user',source:{kind:'user'},content:[{type:'text',text:
+          'Browser Flow: the user confirmed this task and requested execution. First read browser_observe(view="task"). Continue in this Session, follow its constraints and report evidence for each completion criterion.'}]}
+        agent.followup(message)
+        return true
+      })
+      return access
+    })
+    if (!receipt.ok) {
+      if(receipt.error.code==='proposal_expired'&&(await this.tasks.readBinding(sessionId)).kind==='bound'){
+        const current=await this.tasks.forSession(sessionId)
+        if(this.tasks.openTask(current).proposalStart?.proposalId===proposalId)return success(current)
+      }
+      return receipt
+    }
     const access = await this.tasks.forSession(sessionId)
     if (access.scope.taskId !== receipt.value) return failure('task_scope_mismatch','the Session binding changed after confirmation')
     return success(access)
@@ -327,7 +352,11 @@ closing: Promise<void> | undefined;
     const instructions=(workflow?.instructions ?? []).map(name=>({name,ref:definitionRef(name),text:data.snapshot?.files[name] ?? ''}))
     if(isExploration(data.manifest))instructions.push({name:'exploration',ref:'exploration:guide',text:EXPLORATION_GUIDE})
     const instructionBudget=Math.floor(this.config.observeMaxChars/2/Math.max(1,instructions.length))
-    return {task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
+    const start=data.proposalStart
+    const actor=this.ctx.agents?.get(access.scope.ownerSessionId)
+    if(start&&actor?.status!=='running')start.observedBy=undefined
+    const delivery=start?.runId===access.run.runId?(start.state==='notified'&&actor&&start.observedBy===actor?'running':start.state):undefined
+    return {...(delivery?{proposalDelivery:delivery}:{}),task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
       definition:data.manifest.definitionId ? {id:data.manifest.definitionId,version:data.manifest.definitionVersion,digest:data.manifest.definitionDigest} : null,
       workflow:workflow ? {id:workflow.id,stopBoundary:workflow.stopBoundary} : null,
       ...(exploration?{exploration,assetCoverage:exploration.assetCoverage,usage:'Read graph_overview; add_intent; claim_intent; observe/act; check_evidence; record_fact; finish_intent; prove_goal. Intent is an exploration direction, not a click. Business interpretation is Agent-authored.'}:{}),
@@ -585,7 +614,10 @@ closing: Promise<void> | undefined;
 }) {
     if(view==='file'){try{const access=await this.tasks.forSession(caller.sessionId);if(!detail?.ref)throw new TaskError('invalid_request','file snapshot ref required');return success(await this.tasks.fileView(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId))}catch(error){return this.taskFailure(error)}}
     if(view==='task'){
-      try{const access=await this.tasks.forSession(caller.sessionId);return success(detail?.query ? await this.tasks.queryExploration(access,detail.query,this.config.observeMaxChars) : detail?.ref ? await this.tasks.detail(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId) : await this.taskSummary(access,true,signal))}catch(error){return this.taskFailure(error)}
+      try{const access=await this.tasks.forSession(caller.sessionId)
+        const start=this.tasks.openTask(access).proposalStart
+        if(start?.runId===access.run.runId&&this.ctx.agents?.get(caller.sessionId)===caller.agent)start.observedBy=caller.agent
+        return success(detail?.query ? await this.tasks.queryExploration(access,detail.query,this.config.observeMaxChars) : detail?.ref ? await this.tasks.detail(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId) : await this.taskSummary(access,true,signal))}catch(error){return this.taskFailure(error)}
     }
     if(signal?.aborted)return failure('deadline_exceeded','the observation was cancelled before page selection')
     const binding=this.ensureBinding(caller,detail?.pageId)

@@ -141,3 +141,9 @@ it('shows the operation failure message, including a pending creation result',()
  assert.ok(rows.some(row=>row.children.includes(COPY.en.operationFailed)))
  assert.ok(rows.some(row=>row.children.includes(COPY.en.proposalResultPending)))
 })
+
+it('labels a notified task as created until an execution activity is observed',()=>{
+ const rows=render({task:{...TASK_VIEW,state:'active',proposalDelivery:'notified'}})
+ assert.ok(rows.some(row=>row.children.includes(COPY.en.taskCreated)))
+ assert.equal(rows.some(row=>row.children.includes(COPY.en.stateActive)),false)
+})
