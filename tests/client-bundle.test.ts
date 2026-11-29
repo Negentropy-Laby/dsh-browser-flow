@@ -38,7 +38,8 @@ describe('passive observer build exception',()=>{
 /** Evaluate the bundle in a fake loader and return the captured handoff. */
 function loadBundle() {
   const handoffs = new Map<string,BundleRegistration>()
-  const sandbox = { window: { __ModuleLoader__: { load: (handoff:BundleRegistration) => handoffs.set(handoff.id, handoff) } } }
+  const loader = { load: (handoff:BundleRegistration) => handoffs.set(handoff.id, handoff) }
+  const sandbox = { window: Object.assign(new EventTarget(), { __ModuleLoader__: loader }) }
   // The bundle references `window` and `document` only inside the factory; a
   // plain function scope is enough to register it without a DOM.
   const evaluate = new Function('window', `${bundle}\nreturn window.__ModuleLoader__`)
