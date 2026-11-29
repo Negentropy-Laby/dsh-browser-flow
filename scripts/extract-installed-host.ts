@@ -8,22 +8,15 @@
  * Usage: `node --import tsx/esm scripts/extract-installed-host.ts <app.asar path> [output dir]`
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-interface AsarNode {files?:Record<string,AsarNode>;offset?:string;size?:number}
-interface Manifest extends Record<string,unknown> {dependencies?:Record<string,unknown>;peerDependencies?:Record<string,unknown>;optionalDependencies?:Record<string,unknown>}
+import { extractFile, listPackage, statFile } from '@electron/asar'
+interface Manifest extends Record<string,unknown> {dependencies?:Record<string,unknown>;peerDependencies?:Record<string,unknown>;optionalDependencies?:Record<string,unknown>;peerDependenciesMeta?:Record<string,unknown>}
 const record=(value:unknown):value is Record<string,unknown>=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 function required<T>(value:T|undefined):T {if(value===undefined)throw new Error('missing archive entry');return value}
 function manifest(value:unknown):Manifest {if(!record(value))throw new Error('invalid package manifest');for(const key of ['dependencies','peerDependencies','optionalDependencies'])if(value[key]!==undefined&&!record(value[key]))throw new Error('invalid manifest dependencies');return value as Manifest}
-function asarNode(value:unknown):AsarNode {
- if(!record(value))throw new Error('invalid asar header')
- if(value.files!==undefined){if(!record(value.files))throw new Error('invalid asar directory');return {files:Object.fromEntries(Object.entries(value.files).map(([name,child])=>[name,asarNode(child)]))}}
- if(typeof value.offset!=='string'||typeof value.size!=='number'||!Number.isSafeInteger(value.size)||value.size<0)throw new Error('invalid asar file')
- return {offset:value.offset,size:value.size}
-}
-
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Default extraction directory. */
@@ -34,26 +27,12 @@ const ENTRIES = ['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/
 /** Older tool services own their registry; newer carriers package this plugin separately. */
 const OPTIONAL_ENTRIES = ['@deepseek-ai/dsh-tool-registry-native']
 
-/**
- * Read one asar archive into a path → bytes map plus its root header.
- * @param {string} archive - asar file path.
- * @returns {{ files: Map<string, Buffer>, read: (path: string) => Buffer | undefined, header: object }} archive view.
- */
+/** Index names without reading unrelated or platform-specific payloads. */
 export function openAsar(archive:string) {
-  const bytes = readFileSync(archive)
-  const headerSize = bytes.readUInt32LE(12)
-  const header = asarNode(JSON.parse(bytes.subarray(16, 16 + headerSize).toString('utf8')))
-  const dataStart = 8 + bytes.readUInt32LE(4)
-  const files = new Map<string,Buffer>()
-  const walk = (node:AsarNode, prefix:string):void => {
-    if (node.files !== undefined) {
-      for (const [name, child] of Object.entries(node.files)) walk(child, `${prefix}/${name}`)
-      return
-    }
-    files.set(prefix, bytes.subarray(dataStart + Number(node.offset), dataStart + Number(node.offset) + (node.size??0)))
-  }
-  walk(header, '')
-  return { files, header, read: (path:string) => files.get(path) }
+  const names=new Set(listPackage(archive,{isPack:false}).map(name=>name.replaceAll('\\','/')))
+  const read=(name:string)=>names.has(name)?extractFile(archive,normalize(name.slice(1))):undefined
+  const directory=(name:string)=>'files' in statFile(archive,normalize(name.slice(1)))
+  return {names,read,directory}
 }
 
 /**
@@ -75,6 +54,7 @@ function manifestOf(archive:ReturnType<typeof openAsar>, packageName:string) {
 export function closure(archive:ReturnType<typeof openAsar>) {
   const seen = new Set<string>()
   const missing = new Set<string>()
+  const optionalMissing = new Set<string>()
   const queue = [...ENTRIES, ...OPTIONAL_ENTRIES.filter(name => manifestOf(archive, name) !== undefined)]
   while (queue.length > 0) {
     const name = queue.shift()!
@@ -91,10 +71,14 @@ export function closure(archive:ReturnType<typeof openAsar>) {
       // The installer also imports ordinary npm packages (for example semver).
       // Keep those archive bytes instead of resolving a different local copy.
       const legacyAlias = dependency === 'cosmokit' || dependency === 'schemastery'
-      queue.push(legacyAlias && manifestOf(archive, dependency) === undefined ? `@deepseek-ai/${dependency}` : dependency)
+      const resolved=legacyAlias && manifestOf(archive,dependency)===undefined ? '@deepseek-ai/'+dependency : dependency
+      const peer=manifest.peerDependenciesMeta?.[dependency]
+      const optional=Object.hasOwn(manifest.optionalDependencies??{},dependency)||(record(peer)&&peer.optional===true&&!Object.hasOwn(manifest.dependencies??{},dependency))
+      if(optional&&!archive.names.has('/dsh/node_modules/'+resolved+'/package.json'))optionalMissing.add(resolved)
+      else queue.push(resolved)
     }
   }
-  return { packages: [...seen].sort(), missing: [...missing].sort() }
+  return { packages: [...seen].sort(), missing: [...missing].sort(), optionalMissing:[...optionalMissing].sort() }
 }
 
 /**
@@ -108,8 +92,10 @@ export function extract(archive:ReturnType<typeof openAsar>, packages:string[], 
   let written = 0
   for (const packageName of packages) {
     const prefix = `/dsh/node_modules/${packageName}/`
-    for (const [path, bytes] of archive.files) {
-      if (!path.startsWith(prefix)) continue
+    for (const path of archive.names) {
+      if (!path.startsWith(prefix) || archive.directory(path)) continue
+      if(path.slice(1).split('/').some(part=>!part||part==='.'||part==='..'||part.includes(':')))throw new Error('invalid archive member path')
+      const bytes=required(archive.read(path))
       const target = join(out, 'node_modules', ...path.slice('/dsh/node_modules/'.length).split('/'))
       mkdirSync(dirname(target), { recursive: true })
       writeFileSync(target, bytes)
@@ -123,26 +109,32 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
   const archivePath = process.argv[2] ?? process.env.DSH_BF_APP_ASAR
   if (!archivePath) throw new Error('Provide an app.asar path as the first argument or DSH_BF_APP_ASAR; no installation path is assumed.')
   const archive = openAsar(archivePath)
-  const out = process.argv[3] ?? defaultOut
-  const { packages, missing } = closure(archive)
-  const written = extract(archive, packages, out)
-  // Record the application identity the extraction came from, so the proof
-  // names the exact installed build rather than a directory path.
-  const app = manifest(JSON.parse(required(archive.read('/package.json')).toString('utf8')))
-  mkdirSync(out, { recursive: true })
-  writeFileSync(join(out, 'desktop-app-manifest.json'), `${JSON.stringify({
-    name: app.name,
-    version: app.version,
-    dshBuildCommit: app.dshBuildCommit,
-    dshBuildDirty: app.dshBuildDirty,
-    dshDesktopAppId: app.dshDesktopAppId,
-    dshDesktopUpdateChannel: app.dshDesktopUpdateChannel,
-    source: 'resources/app.asar package.json',
-    electronVersion: existsSync(join(dirname(dirname(archivePath)), 'version'))
-      ? readFileSync(join(dirname(dirname(archivePath)), 'version'), 'utf8').trim() : null,
-    packages,
-    missingPackages: missing,
-  }, undefined, 2)}\n`)
-  process.stdout.write(`installed-host: ${String(packages.length)} packages, ${String(written)} files -> ${out}\n`)
-  if (missing.length > 0) process.stdout.write(`installed-host: missing entry or dependency packages; extraction is incomplete: ${missing.join(', ')}\n`)
+  const out = resolve(process.argv[3] ?? defaultOut)
+  const { packages, missing, optionalMissing } = closure(archive)
+  if(missing.length)throw new Error('Missing required Host packages: '+missing.join(', '))
+  if(existsSync(out))throw new Error('Select a new extraction directory to preserve existing evidence: '+out)
+  mkdirSync(dirname(out),{recursive:true})
+  const staging=mkdtempSync(out+'.partial-')
+  try{
+    const written=extract(archive,packages,staging)
+    const app = manifest(JSON.parse(required(archive.read('/package.json')).toString('utf8')))
+    writeFileSync(join(staging, 'desktop-app-manifest.json'), `${JSON.stringify({
+      name: app.name,
+      version: app.version,
+      dshBuildCommit: app.dshBuildCommit,
+      dshBuildDirty: app.dshBuildDirty,
+      dshDesktopAppId: app.dshDesktopAppId,
+      dshDesktopUpdateChannel: app.dshDesktopUpdateChannel,
+      source: 'resources/app.asar package.json',
+      electronVersion: existsSync(join(dirname(dirname(archivePath)), 'version'))
+        ? readFileSync(join(dirname(dirname(archivePath)), 'version'), 'utf8').trim() : null,
+      packages,
+      missingPackages: missing,
+      missingOptionalPackages:optionalMissing,
+    }, undefined, 2)}\n`)
+    renameSync(staging,out)
+    process.stdout.write('installed-host: '+packages.length+' packages, '+written+' files -> '+out+'\n')
+  }finally{
+    if(existsSync(staging))rmSync(staging,{recursive:true,force:true})
+  }
 }

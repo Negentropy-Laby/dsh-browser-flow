@@ -19,7 +19,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,7 +37,8 @@ const electron = requireEnv('DSH_BF_SMOKE_ELECTRON')
 /** The carrier's own CLI entry inside the packaged payload. */
 const carrierCli = requireEnv('DSH_BF_SMOKE_CLI')
 if (!electron || !carrierCli) throw new Error('Set DSH_BF_SMOKE_ELECTRON and DSH_BF_SMOKE_CLI to the installed carrier paths; no installation path is assumed.')
-if (!isAbsolute(electron) || !isAbsolute(carrierCli) || !existsSync(electron) || !existsSync(carrierCli)) {
+const archivePath=carrierCli.match(/^(.+?\.asar)[\\/]/i)?.[1]
+if (!isAbsolute(electron) || !isAbsolute(carrierCli) || !existsSync(electron) || !existsSync(archivePath??carrierCli)) {
   throw new Error('DSH_BF_SMOKE_ELECTRON and DSH_BF_SMOKE_CLI must identify existing absolute carrier paths.')
 }
 /** Port used by the smoke Host. */
@@ -54,7 +55,7 @@ const port = Number(process.env.DSH_BF_SMOKE_PORT ?? 62993)
  * @returns {Promise<{ code: number | null, stdout: string, stderr: string }>} result.
  */
 function runCarrier(args:string[], env:NodeJS.ProcessEnv):Promise<{code:number|null;stdout:string;stderr:string}> {
-  return new Promise(resolve => {
+  return new Promise((resolve,reject) => {
     const child = spawn(electron, ['--expose-internals', carrierCli, ...args], {
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true,
     })
@@ -62,14 +63,16 @@ function runCarrier(args:string[], env:NodeJS.ProcessEnv):Promise<{code:number|n
     let stderr = ''
     child.stdout.on('data', chunk => { stdout += chunk })
     child.stderr.on('data', chunk => { stderr += chunk })
-    child.on('close', code => resolve({ code, stdout, stderr }))
+    child.once('error',reject)
+    child.once('close', code => resolve({ code, stdout, stderr }))
   })
 }
 
 /** Wait until the Host prints its authenticated URL. */
-async function waitForUrl(logPath:string, deadlineMs:number) {
+async function waitForUrl(logPath:string, deadlineMs:number, exited:()=>boolean) {
   const started = Date.now()
   while (Date.now() - started < deadlineMs) {
+    if(exited())throw new Error('the Host exited before publishing its URL')
     try {
       const text = await import('node:fs').then(module => module.readFileSync(logPath, 'utf8'))
       const match = text.match(/dsh web: (http:\/\/\S+)/)
@@ -133,14 +136,24 @@ async function main(scratch: string) {
   // 2. Boot the isolated Host.
   const logPath = join(scratch, 'smoke.log')
   const errorPath = join(scratch, 'smoke.err.log')
-  const log = await import('node:fs').then(module => module.openSync(logPath, 'w'))
-  const errorLog = await import('node:fs').then(module => module.openSync(errorPath, 'w'))
-  const host = spawn(electron, ['--expose-internals', carrierCli, '--profile', 'web', '--no-open', '--port', String(port)], {
-    env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, stdio: ['ignore', log, errorLog],
-  })
+  const launch=()=>{
+    const log=openSync(logPath,'w')
+    try{
+      const errors=openSync(errorPath,'w')
+      try{
+        return spawn(electron,['--expose-internals',carrierCli,'--profile','web','--no-open','--port',String(port)],{
+          env:{...env,ELECTRON_RUN_AS_NODE:'1'},windowsHide:true,stdio:['ignore',log,errors],
+        })
+      }finally{closeSync(errors)}
+    }finally{closeSync(log)}
+  }
+  const host=launch()
+  let launchError:Error|undefined
+  host.once('error',error=>{launchError=error})
+  const closed=new Promise<void>(resolve=>host.once('close',()=>resolve()))
   let base
   try {
-    const url = await waitForUrl(logPath, 60_000)
+    const url = await waitForUrl(logPath,60_000,()=>{if(launchError)throw launchError;return host.exitCode!==null||host.signalCode!==null})
     base = new URL(url).origin
     const cookie = await authenticate(url)
 
@@ -202,8 +215,8 @@ async function main(scratch: string) {
     const statusBody:unknown = await status.json()
     check('the page list reports no live Agent', field(statusBody,'value','liveAgent') === false)
   } finally {
-    host.kill()
-    await new Promise(resolve => setTimeout(resolve, 1_500))
+    if(host.exitCode===null&&host.signalCode===null)host.kill()
+    await closed
   }
 
   const failed = results.filter(result => !result.ok)
@@ -224,7 +237,11 @@ async function main(scratch: string) {
 const scratch = mkdtempSync(join(tmpdir(), 'dsh-bf-smoke-'))
 try {
   await main(scratch)
+} catch(error){
+  console.error(error)
+  process.exitCode=1
 } finally {
   if (process.argv.includes('--keep')) process.stdout.write(`smoke home kept at ${scratch}\n`)
-  else rmSync(scratch, { recursive: true, force: true })
+  else try{rmSync(scratch,{recursive:true,force:true,maxRetries:8,retryDelay:150})}
+  catch(error){console.error('Failed to clean the smoke home:',error);process.exitCode=1}
 }

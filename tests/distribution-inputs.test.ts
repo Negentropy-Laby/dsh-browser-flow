@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import {createPackageWithOptions} from '@electron/asar'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { it } from 'node:test'
@@ -16,22 +17,15 @@ function run(script:string, args:string[] = [], overrides:NodeJS.ProcessEnv = {}
   })
 }
 
-/** Assemble archive bytes only; these synthetic package bodies are never imported as Host code. */
-function syntheticArchive(entries:Record<string,string>):Buffer {
-  type Node={files?:Record<string,Node>;offset?:string;size?:number}
-  const header:Node={files:{}},chunks:Buffer[]=[]
-  let offset=0
-  for(const [path,content] of Object.entries(entries)){
-    const parts=path.split('/'),name=parts.pop()!
-    let directory=header
-    for(const part of parts){directory.files??={};directory=directory.files[part]??={files:{}}}
-    const bytes=Buffer.from(content)
-    directory.files??={};directory.files[name]={offset:String(offset),size:bytes.length}
-    chunks.push(bytes);offset+=bytes.length
+/** Real archives with synthetic file contents exercise Electron's packed and external entries. */
+async function syntheticArchive(archive:string,entries:Record<string,string>){
+  const source=mkdtempSync(join(dirname(archive),'source-'))
+  for(const [name,body] of Object.entries(entries)){
+    const file=join(source,name)
+    mkdirSync(dirname(file),{recursive:true})
+    writeFileSync(file,body)
   }
-  const serialized=Buffer.from(JSON.stringify(header)),prefix=Buffer.alloc(16)
-  prefix.writeUInt32LE(8+serialized.length,4);prefix.writeUInt32LE(serialized.length,12)
-  return Buffer.concat([prefix,serialized,...chunks])
+  await createPackageWithOptions(source,archive,{unpack:'**/*.node'})
 }
 
 it('requires an explicit installed archive instead of assuming a machine path', () => {
@@ -41,35 +35,19 @@ it('requires an explicit installed archive instead of assuming a machine path', 
   assert.match(result.stderr, /Provide an app\.asar path/)
 })
 
-it('reads application and Electron identity from the supplied synthetic installation', () => {
-  const scratch = mkdtempSync(join(tmpdir(), 'bf-distribution-'))
-  try {
-    const resources = join(scratch, 'carrier', 'resources')
-    mkdirSync(resources, { recursive: true })
-    const body = Buffer.from(JSON.stringify({ name: 'synthetic-desktop', version: '0.0.0-test', dshBuildCommit: '0'.repeat(40) }))
-    const header = Buffer.from(JSON.stringify({ files: { 'package.json': { offset: '0', size: body.length } } }))
-    const prefix = Buffer.alloc(16)
-    prefix.writeUInt32LE(8 + header.length, 4)
-    prefix.writeUInt32LE(header.length, 12)
-    const archive = join(resources, 'app.asar')
-    writeFileSync(archive, Buffer.concat([prefix, header, body]))
-    writeFileSync(join(scratch, 'carrier', 'version'), '99.1.2\n')
-    const output = join(scratch, 'extracted')
-    const result = run('extract-installed-host.ts', [archive, output])
-    assert.equal(result.error, undefined)
-    assert.equal(result.status, 0, result.stderr)
-    const identity = JSON.parse(readFileSync(join(output, 'desktop-app-manifest.json'), 'utf8'))
-    assert.equal(identity.name, 'synthetic-desktop')
-    assert.equal(identity.version, '0.0.0-test')
-    assert.equal(identity.electronVersion, '99.1.2')
-    assert.ok(identity.missingPackages.includes('@deepseek-ai/dsh-app-boot'))
-    assert.match(result.stdout,/extraction is incomplete/)
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
+it('reports missing required Host packages without publishing a partial extraction',async()=>{
+  const scratch=mkdtempSync(join(tmpdir(),'bf-missing-host-'))
+  try{
+    const archive=join(scratch,'app.asar'),output=join(scratch,'extracted')
+    await syntheticArchive(archive,{'package.json':JSON.stringify({version:'0.2.0'})})
+    const result=run('extract-installed-host.ts',[archive,output])
+    assert.notEqual(result.status,0)
+    assert.match(result.stderr,/Missing required Host packages.*dsh-app-boot/)
+    assert.equal(existsSync(output),false)
+  }finally{rmSync(scratch,{recursive:true,force:true})}
 })
 
-it('extracts installer dependencies and an available native registry without importing synthetic Host code',()=>{
+it('extracts installer dependencies and an available native registry without importing synthetic Host code',async()=>{
   const scratch=mkdtempSync(join(tmpdir(),'bf-extraction-closure-'))
   try{
     for(const native of [false,true]){
@@ -87,12 +65,19 @@ it('extracts installer dependencies and an available native registry without imp
         entries['dsh/node_modules/'+name+'/lib/index.js']='synthetic extraction bytes for '+name+'; not executable Host exports'
       }
       const archive=join(scratch,native?'newer.asar':'older.asar'),output=join(scratch,native?'newer':'older')
-      writeFileSync(archive,syntheticArchive(entries))
+      entries['dsh/node_modules/synthetic-transitive-dependency/lib/worker.node']='external fixture bytes'
+      entries['dsh/node_modules/@deepseek-ai/dsh-tools/package.json']=JSON.stringify({optionalDependencies:{'optional-platform-peer':'1'}})
+      await syntheticArchive(archive,entries)
+      assert.ok(existsSync(join(archive+'.unpacked','dsh/node_modules/synthetic-transitive-dependency/lib/worker.node')))
       const result=run('extract-installed-host.ts',[archive,output])
       assert.equal(result.status,0,result.stderr)
       const identity=JSON.parse(readFileSync(join(output,'desktop-app-manifest.json'),'utf8'))
       assert.deepEqual(identity.packages,Object.keys(packages).sort())
       assert.deepEqual(identity.missingPackages,[])
+      assert.deepEqual(identity.missingOptionalPackages,['optional-platform-peer'])
+      assert.equal(identity.name,'synthetic-desktop')
+      assert.equal(identity.version,'0.0.0-test')
+      assert.equal(readFileSync(join(output,'node_modules/synthetic-transitive-dependency/lib/worker.node'),'utf8'),'external fixture bytes')
       assert.equal(identity.packages.includes('@deepseek-ai/dsh-tool-registry-native'),native)
       for(const name of Object.keys(packages))assert.equal(readFileSync(join(output,'node_modules',name,'lib/index.js'),'utf8'),entries['dsh/node_modules/'+name+'/lib/index.js'])
     }
@@ -111,4 +96,26 @@ it('rejects relative smoke carrier paths', () => {
   assert.equal(result.error, undefined)
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /must identify existing absolute carrier paths/)
+})
+
+it('reclaims the isolated home when the Host exits before publishing a URL',()=>{
+  const scratch=mkdtempSync(join(tmpdir(),'bf-startup-failure-'))
+  try{
+    const cli=join(scratch,'carrier.cjs'),temp=join(scratch,'homes')
+    mkdirSync(temp)
+    writeFileSync(cli,`
+      const fs=require('node:fs'),path=require('node:path')
+      if(process.argv.includes('--version'))console.log('0.2.2-rc.5')
+      else if(process.argv.includes('add')){
+        const dir=path.join(process.env.DSH_HOME,'profiles','web')
+        fs.mkdirSync(dir,{recursive:true})
+        fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({dependencies:{'@negentropy/dsh-browser-flow':'link:fixture'},dsh:{profile:{bundles:['@negentropy/dsh-browser-flow']}}}))
+      }else process.exitCode=7
+    `)
+    const result=run('live-host-smoke.ts',[],{DSH_BF_SMOKE_ELECTRON:process.execPath,DSH_BF_SMOKE_CLI:cli,TMPDIR:temp,TMP:temp,TEMP:temp})
+    assert.equal(result.error,undefined)
+    assert.notEqual(result.status,0)
+    assert.match(result.stderr,/Host exited before publishing its URL/)
+    assert.deepEqual(readdirSync(temp).filter(name=>name.startsWith('dsh-bf-smoke-')),[])
+  }finally{rmSync(scratch,{recursive:true,force:true})}
 })
