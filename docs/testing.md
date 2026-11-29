@@ -80,7 +80,7 @@ node --import tsx/esm scripts/extract-installed-host.ts <app.asar> [private-outp
 
 `DSH_BF_APP_ASAR` is an alternative to the first argument. The default output is
 the ignored `.evidence/installed-host/` directory. The installed-Host tests use
-that extraction and skip with a reason when it is absent. Choose a new output directory for each extraction. Keep the adjacent `app.asar.unpacked` directory with the archive. Missing required packages fail extraction; unavailable optional dependencies are listed in the manifest. Extraction records the
+that extraction and skip with a reason when it is absent. Set `DSH_BF_INSTALLED_HOST_DIR` to the same fresh directory for extraction and the installed-Host suite. An explicitly selected incomplete directory fails the suite. Keep the adjacent `app.asar.unpacked` directory with the archive. Missing required packages fail extraction; unavailable optional dependencies are listed in the manifest. Extraction records the
 selected archive's build identity; Electron's version is read from the adjacent
 installation when available, otherwise recorded as unknown.
 

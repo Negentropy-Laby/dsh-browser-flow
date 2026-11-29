@@ -12,7 +12,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)))
 function run(script:string, args:string[] = [], overrides:NodeJS.ProcessEnv = {}) {
   return spawnSync(process.execPath, ['--import',import.meta.resolve('tsx/esm'),join(root, 'scripts', script), ...args], {
     cwd: root,
-    env: { ...process.env, DSH_BF_APP_ASAR: '', DSH_BF_SMOKE_ELECTRON: '', DSH_BF_SMOKE_CLI: '', ...overrides },
+    env: { ...process.env, DSH_BF_APP_ASAR: '', DSH_BF_INSTALLED_HOST_DIR: join(tmpdir(),'unused-browser-flow-fixture-output'), DSH_BF_SMOKE_ELECTRON: '', DSH_BF_SMOKE_CLI: '', ...overrides },
     encoding: 'utf8', timeout: 10_000,
   })
 }
@@ -117,5 +117,23 @@ it('reclaims the isolated home when the Host exits before publishing a URL',()=>
     assert.notEqual(result.status,0)
     assert.match(result.stderr,/Host exited before publishing its URL/)
     assert.deepEqual(readdirSync(temp).filter(name=>name.startsWith('dsh-bf-smoke-')),[])
+  }finally{rmSync(scratch,{recursive:true,force:true})}
+})
+
+it('refuses an archive missing an executable Host entry even when its manifest exists',async()=>{
+  const scratch=mkdtempSync(join(tmpdir(),'bf-missing-entry-'))
+  try{
+    const archive=join(scratch,'app.asar'),output=join(scratch,'extracted')
+    const files:Record<string,string>={'package.json':'{}'}
+    for(const name of ['cordis','dsh-tools','dsh-app-boot']){
+      const prefix='dsh/node_modules/@deepseek-ai/'+name
+      files[prefix+'/package.json']='{}'
+      if(name!=='dsh-app-boot')files[prefix+'/lib/index.js']='synthetic'
+    }
+    await syntheticArchive(archive,files)
+    const result=run('extract-installed-host.ts',[archive],{DSH_BF_INSTALLED_HOST_DIR:output})
+    assert.notEqual(result.status,0)
+    assert.match(result.stderr,/Missing installed Host entry: .*dsh-app-boot/)
+    assert.equal(existsSync(output),false)
   }finally{rmSync(scratch,{recursive:true,force:true})}
 })

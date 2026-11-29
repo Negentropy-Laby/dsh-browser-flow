@@ -109,9 +109,13 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
   const archivePath = process.argv[2] ?? process.env.DSH_BF_APP_ASAR
   if (!archivePath) throw new Error('Provide an app.asar path as the first argument or DSH_BF_APP_ASAR; no installation path is assumed.')
   const archive = openAsar(archivePath)
-  const out = resolve(process.argv[3] ?? defaultOut)
+  const out = resolve(process.argv[3] ?? process.env.DSH_BF_INSTALLED_HOST_DIR ?? defaultOut)
   const { packages, missing, optionalMissing } = closure(archive)
   if(missing.length)throw new Error('Missing required Host packages: '+missing.join(', '))
+  for(const name of [...ENTRIES,...OPTIONAL_ENTRIES.filter(name=>packages.includes(name))]){
+    const entry='/dsh/node_modules/'+name+'/lib/index.js'
+    if(!archive.names.has(entry)||archive.directory(entry))throw new Error('Missing installed Host entry: '+entry)
+  }
   if(existsSync(out))throw new Error('Select a new extraction directory to preserve existing evidence: '+out)
   mkdirSync(dirname(out),{recursive:true})
   const staging=mkdtempSync(out+'.partial-')

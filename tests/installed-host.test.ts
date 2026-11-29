@@ -17,13 +17,14 @@ import { tmpdir } from 'node:os'
 
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { describe, it, after } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { apply, inject, name } from '../src/index.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const evidence = join(root, '.evidence', 'installed-host')
+const selected = process.env.DSH_BF_INSTALLED_HOST_DIR
+const evidence = resolve(selected ?? join(root, '.evidence', 'installed-host'))
 const installed = join(evidence, 'node_modules', '@deepseek-ai')
 
 /** Artifacts of the installed Host that the proof needs. */
@@ -37,6 +38,7 @@ const nativeRegistry = join(installed, 'dsh-tool-registry-native', 'lib', 'index
 
 const available = Object.fromEntries(Object.entries(artifacts).map(([key, path]) => [key, existsSync(path)]))
 const ready = Object.values(available).every(Boolean)
+if(selected&&!ready)throw new Error('Selected Windows Host extraction is incomplete: '+JSON.stringify(available))
 
 /**
  * Import one installed artifact by file URL.
