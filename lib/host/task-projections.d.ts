@@ -5,9 +5,11 @@ export declare function constraintSources(task: import('./task-store.ts').TaskDa
         checks: string[];
     };
     conditions: {
-        owner: string;
-        evidence: string;
-        trustedCriteria: string[];
+        hostChecked: string[];
+        agentAuthored: {
+            operation: string;
+            evaluatedBy: string;
+        };
     };
     hints: {
         owner: string;
@@ -51,9 +53,11 @@ export declare function taskView(task: import('./task-store.ts').TaskData, budge
                 checks: string[];
             };
             conditions: {
-                owner: string;
-                evidence: string;
-                trustedCriteria: string[];
+                hostChecked: string[];
+                agentAuthored: {
+                    operation: string;
+                    evaluatedBy: string;
+                };
             };
             hints: {
                 owner: string;

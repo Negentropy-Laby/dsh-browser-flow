@@ -171,9 +171,11 @@ export declare class BrowserFlowService {
                     checks: string[];
                 };
                 conditions: {
-                    owner: string;
-                    evidence: string;
-                    trustedCriteria: string[];
+                    hostChecked: string[];
+                    agentAuthored: {
+                        operation: string;
+                        evaluatedBy: string;
+                    };
                 };
                 hints: {
                     owner: string;

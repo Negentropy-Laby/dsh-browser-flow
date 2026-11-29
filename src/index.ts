@@ -431,7 +431,7 @@ closing: Promise<void> | undefined;
         redacted.contextOnly=false
         redacted.documentToken=lease.value.documentToken
         try{
-          const pageRef=await this.tasks.asset(access,'page',{...redacted,documentToken:lease.value.documentToken,resourceIdentity:pageIdentity(access.run,lease.value,'observation')},'host',{persistOriginal:isExploration(this.tasks.openTask(access).manifest)})
+          const pageRef=await this.tasks.asset(access,'page',{...redacted,observationScope:{view:op.view??'page',target:op.target?.elementRef??null},documentToken:lease.value.documentToken,resourceIdentity:pageIdentity(access.run,lease.value,'observation')},'host',{persistOriginal:isExploration(this.tasks.openTask(access).manifest)})
           redacted.assetRef=pageRef
           const event=taskAsset(this.tasks.openTask(access),pageRef,true)!
           redacted.resourceRef=eventResourceDescriptor(event,access.run).id

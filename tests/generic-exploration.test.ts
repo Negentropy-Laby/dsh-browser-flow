@@ -25,7 +25,7 @@ async function setup(t:import('node:test').TestContext,criteria:string[]=[],grap
  const observe=(status='settled',documentToken='document-a')=>store.asset(access,'page',{resourceIdentity:resourceIdentity(documentToken),contextOnly:false,documentToken,result:{status,items:['A','B']}},'host',{persistOriginal:true})
  const checked=async(ref:string)=>{const r=await run({op:'check_evidence',assertion:{op:'equals',left:{ref,path:['result','status']},right:{value:'settled'}}});return String(r.check_ref)}
  const record=async(ref:string,check:string)=>{const r=await run({op:'record_fact',summary:'Observed the requested outcome',confidence:'observed',evidence_refs:[ref],check_refs:[check],asset_ids:[...currentResources(store.openTask(access)).keys()]});return (r.ids as string[])[0]}
- return {root,store,get access(){return access},set access(a){access=a},run,start,observe,checked,record,worker,config}
+ return {root,store,get access(){return access},set access(a){access=a},run,start,observe,checked,record,worker,config,resourceIdentity}
 }
 
 test('new generic task uses generation 3 and preserves original goals and conditions',async t=>{
@@ -477,4 +477,27 @@ test('file pagination reuses parsing and serialization but rechecks content on e
  for(;;){const part=await h.store.fileView(h.access,id,offset,100,projectionId) as any;pages++;text+=part.text;offset+=part.text.length;projectionId=part.projectionId;if(part.complete)break}
  assert.equal(JSON.parse(text).rows.length,60);assert.equal(parses,1);assert.equal(reads,pages*2)
  await writeFile(path,'{}');await assert.rejects(h.store.fileView(h.access,id,0,100,projectionId),/mismatch/)
+})
+
+test('a table snapshot leaves whole-document evidence current until a comparable observation changes',async t=>{
+ const h=await setup(t)
+ const original=await h.observe(),check=await h.checked(original)
+ await h.store.asset(h.access,'page',{resourceIdentity:h.resourceIdentity('document-a'),observationScope:{view:'table',target:'element-a'},documentToken:'document-a',tables:[]},'host',{persistOriginal:true})
+ await h.store.refreshEvidence(h.access)
+ assert.equal(h.store.checkPassed(h.store.openTask(h.access),check,[original]),true)
+ await h.observe('changed')
+ const result=await h.run({op:'check_evidence',assertion:{op:'equals',left:{ref:original,path:['result','status']},right:{value:'settled'}}})
+ assert.equal(expectRecord(result.evaluation).passed,true)
+ assert.equal(result.freshness,'conflict')
+ assert.equal(result.status,'failed')
+})
+
+test('minimum task view preserves an outstanding file attempt and long human wait',async t=>{
+ const h=await setup(t,['a'.repeat(180)])
+ await h.store.declareWait(h.access,{kind:'file_input',reason:'r'.repeat(240),resumeCondition:'s'.repeat(240)})
+ const attempt=await h.store.beginAttempt(h.access,'prepare_file')
+ const view=await h.store.view(h.access,1800)
+ assert.ok(JSON.stringify(view).length<=1800)
+ assert.equal(view.active_context.waiting?.kind,'file_input')
+ assert.ok(view.active_context.pendingAttempts.includes(attempt))
 })

@@ -8,7 +8,7 @@ import { validRunScope } from './task-scope.ts'
 export function constraintSources(task: import('./task-store.ts').TaskData) {
   return {
     dispatch: {owner:'host', origins:task.manifest.origins, checks:['session_and_run','page_identity','task_scope','human_wait','pending_or_unknown_write']},
-    conditions: {owner:'host', evidence:'check_evidence', trustedCriteria:taskFacts(task).criteria.filter(c=>c.source==='code_verified').map(c=>c.id)},
+    conditions: {hostChecked:taskFacts(task).criteria.filter(c=>c.source==='code_verified').map(c=>c.id), agentAuthored:{operation:'check_evidence',evaluatedBy:'host'}},
     hints: {owner:'agent', text:task.manifest.constraints},
   }
 }
@@ -54,8 +54,7 @@ function goalFocus(task:import('./task-store.ts').TaskData,budget:number) {
     items.push(item)
     if(JSON.stringify(focus).length>budget){
       item.text='';item.directions.length=Math.min(1,item.directions.length);item.evidence.length=Math.min(1,item.evidence.length)
-      if(JSON.stringify(focus).length>budget)items.pop()
-      break
+      if(JSON.stringify(focus).length>budget){items.pop();break}
     }
   }
   focus.truncated=items.length<goals.length
@@ -106,6 +105,11 @@ export function taskView(task: import('./task-store.ts').TaskData,budget: number
   const compact={basic_law_index:{events:task.events.length,healthy:!task.unhealthy},procedural_law_index:{details:'goal',criteriaRef:'criteria'},technical_law_index:{details:'graph'},knowledge_graph:{details:'graph',views:graph.views,digestCount:graph.digestCount??0},active_context:{...active,goal:active.goal.slice(0,40),waiting:waiting?{...waiting,reason:waiting.reason.slice(0,80),resumeCondition:waiting.resumeCondition.slice(0,80)}:null,sources:[],unmetCriteria:active.unmetCriteria.slice(0,2),unmetCount:active.unmetCriteria.length,unknownOutcomes:unknown.slice(0,2),unknownCount:unknown.length,evidenceIssues:active.evidenceIssues.slice(0,2),evidenceIssueCount:active.evidenceIssues.length,truncated:true,complete:false}}
   if(focus){
     compact.knowledge_graph.views={assets:{details:'graph:assets'},exploration:{details:'graph:exploration'}}
+    const active=compact.active_context
+    if(JSON.stringify({...compact,active_context:{...active,goalFocus:undefined}}).length+90>budget){
+      active.goal='';active.unmetCriteria=[];active.evidenceIssues=[];active.unknownOutcomes=[]
+      if(active.waiting)active.waiting={...active.waiting,reason:'',resumeCondition:''}
+    }
     const used=JSON.stringify(compact).length-JSON.stringify(focus).length
     compact.active_context.goalFocus=goalFocus(task,Math.max(0,budget-used))
   }
