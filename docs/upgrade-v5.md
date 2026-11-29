@@ -27,10 +27,12 @@ candidate and do not qualify the new activation runtime automatically.
 - New `await_user` requests cannot use `page_authorization`. Historical waits
   remain readable and can be resumed using a current automatic binding.
 
+Each Session discovers and polls its own pages. Closing the last Session view and Guest releases its idle connection. If the Host rejects an edit and confirms the same run, correct the input and observe again. An explicit stop or an uncertain revision keeps dispatch paused.
+
 ## Protocol and compatibility
 
 The seven routes are now `hello`, `poll`, `result`, `invalidate`, `task`, `files`
-and `status`. `/authorize` and `/revoke` are removed. `/task` owns lifecycle and
+and `status`. Each invalidation must include `protocolVersion: 5`; missing and older versions return HTTP 400 before changing a binding. `/authorize` and `/revoke` are removed. `/task` owns lifecycle and
 human input; `/files` owns preparation and confirmation. Poll responses include
 the complete current binding or `null`, before that batch's command sequence is
 consumed. Repeated identity-equal binding does not reset execution state.

@@ -80,15 +80,15 @@ node --import tsx/esm scripts/extract-installed-host.ts <app.asar> [private-outp
 
 `DSH_BF_APP_ASAR` is an alternative to the first argument. The default output is
 the ignored `.evidence/installed-host/` directory. The installed-Host tests use
-that extraction and skip with a reason when it is absent. Extraction records the
+that extraction and skip with a reason when it is absent. Choose a new output directory for each extraction. Keep the adjacent `app.asar.unpacked` directory with the archive. Missing required packages fail extraction; unavailable optional dependencies are listed in the manifest. Extraction records the
 selected archive's build identity; Electron's version is read from the adjacent
 installation when available, otherwise recorded as unknown.
 
 The optional `npm run smoke:live` needs `DSH_BF_SMOKE_ELECTRON` and
 `DSH_BF_SMOKE_CLI` set to the existing absolute paths of the installed Electron
-binary and its carrier CLI entry. No installation path is assumed. This check
+binary and its carrier CLI entry, including an entry inside `app.asar`. Run the script with ordinary Node. The selected carrier executes `--version` to validate the entry. This check
 uses a fresh isolated profile and prints the path of its versioned result in
-the ignored `.evidence/` directory. Each run creates a separate receipt.
+the ignored `.evidence/` directory. Each run creates a separate receipt. The default waits for the Host to exit and removes its temporary home. Use `npm run smoke:live -- --keep` to retain that home.
 
 ## Evidence scope
 
