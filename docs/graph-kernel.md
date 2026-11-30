@@ -55,7 +55,8 @@ The test-only process provider and host-platform helper are not runtime fallback
 Only `browser_observe` with `view: "task"` requests a graph. Panel polls carry
 Host state without waiting for graph computation, so queued page command budgets
 are not consumed by an unrelated graph read. Existing task detail references
-also serve graph and digest details. There is no seventh tool or new route.
+also serve graph and digest details. The seventh model tool,
+`browser_task_propose`, prepares task proposals for user review.
 
 The Host verifies every returned reference against the sanitized input and
 replaces criteria, waits, bindings, log health and business verdicts with

@@ -89,7 +89,7 @@ Browser Flow 协议升级为 v5，Host 与 Client 必须成对重载。仍为七
 删除 `/authorize` 和 `/revoke`，不保留同义兼容入口。`poll.binding` 在取出命令前记录
 `nextSequence`；Client 先应用绑定，再执行同批命令。轮询不能把刚停止或断开的任务复活。
 
-不增加第七个模型工具。`await_user` 保留登录、文件输入和真实人工作业，拒绝新的
+插件提供七个模型工具。第七个工具 `browser_task_propose` 生成供用户审阅的任务提案，确认操作使用现有的 `task` 路由。`await_user` 保留登录、文件输入和真实人工作业，拒绝新的
 `page_authorization`。旧日志中的该类等待可读取，恢复时用当前自动绑定核验，不恢复授权按钮。
 文件选择、原件核对及一次性文件能力仍保留，因为它们确定这次任务的具体输入。
 

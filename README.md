@@ -65,23 +65,30 @@ graph availability do not establish business acceptance.
 
 ## Use a task
 
-1. Open the intended page in the Session's Sidebar Browser and log in yourself.
-2. In Browser Flow, enter the task goal, or select an
-   available local definition and workflow. Generic tasks need no origin list;
-   optional exact origins narrow the task scope. Each Session permanently owns
-   at most one task; use a new Session for new work.
-3. Ask the Agent to read `browser_observe(view:"task")`, then work from fresh page
-   observations. A page observation or `browser_find` automatically binds the
-   current page, or the sole eligible page when none is bound.
-4. With several eligible pages, the Agent uses `browser_tabs` and
-   `browser_observe(view:"page", pageId:"<returned-page-id>")`. Selecting a
-   target requires no user approval.
-5. Use **Stop task** to cancel, or end the task as a handoff. Disable the plugin
-   to stop the capability for the profile. `browser_release` only detaches the
-   current page; a later explicit page read can bind it again.
+1. Open the page in the Session's Sidebar Browser and log in if needed. In chat,
+   describe what you want the Agent to do and how you will know it is done.
+   For example, ask it to check the orders on the current page. The Agent can
+   use `browser_tabs` to identify the Session's pages before proposing a task.
+2. In Browser Flow, review the goal, completion criteria, text constraints and
+   optional exact origins. Leave origins empty to allow this Session's HTTP(S)
+   pages, or specify them to narrow the scope. Edit the card if needed, save
+   your changes and click **Confirm and start** on the version you reviewed.
+3. The Host saves the task and notifies the Agent in the same Session. The Agent
+   first reads `browser_observe(view:"task")`, then works from fresh observations.
+   A page read or `browser_find` binds an eligible page. If several pages match,
+   the Agent selects a returned `pageId` with `browser_observe(view:"page", pageId:"<returned-page-id>")`.
+4. If the creation result is unclear, use **Check creation result** on the card.
+   If the task already exists and the notification result is unclear, check the
+   conversation before asking the Agent to continue.
 
-Without explicit origins, a generic task can use its own Session's HTTP(S)
-pages. Unmarked guests and other Sessions are never adopted by guesswork.
+You can also use the panel to create a task manually, select a local definition
+and workflow, or open the Session's existing task. For a manually created
+task, ask the Agent to read its task and continue. Each Session owns at most
+one task. Start a new Session for a new task.
+
+Use **Stop task** to cancel, or end the task as a handoff. Disabling the plugin
+stops browser capability for the profile. `browser_release` detaches the current
+page. A later explicit page read can bind it again.
 
 New generic tasks use **ARTEX-style goals, intents, facts and goal proofs**. One Agent alternates planner and worker phases, discovers site behavior from current observations and persists task-local knowledge. Host and Client validate authority, originals and source-backed assertions; business interpretation remains Agent-authored. All mandatory goals proved automatically completes the task and withdraws control. Old definition tasks keep their original workflows.
 See the [workflow standard](docs/workflow.md) and [local task guide](docs/local-tasks.md).
