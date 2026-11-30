@@ -11,6 +11,7 @@
     "src/import-page.ts",
     "src/task-scope.ts",
     "src/task-spec.ts",
+    "src/task-guidance.ts",
     "src/protocol.ts",
     "src/node-ambient.d.ts",
     "src/import-rules.ts",

@@ -191,6 +191,8 @@ export declare class BrowserFlowService {
     taskOf(caller: ResolvedCaller, write?: boolean): import('./task-store.ts').TaskAccess;
     /** @param {unknown} error - expected task failure or unexpected defect. @returns {ReturnType<typeof failure>} sanitized failure. */
     taskFailure(error: unknown): ReturnType<typeof failure>;
+    private readonly readRuns;
+    private guidance;
     /** @param {import('./task-store.ts').TaskAccess} access - verified task. @param {boolean} [withGraph] - explicitly request derived graph computation. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<object>} logged task summary. */
     taskSummary(access: import('./task-store.ts').TaskAccess, withGraph?: boolean, signal?: AbortSignal | undefined): Promise<{
         businessVerdict: string;
@@ -462,6 +464,8 @@ export declare class BrowserFlowService {
         proposalDelivery?: string | undefined;
         requestSource: import("./request-source.ts").RequestSource | null;
         requestHistoryRef: string | null;
+        nextAction: import("./task-guidance.ts").NextAction;
+        reason?: string;
     } | {
         businessVerdict: string;
         writeBlocked: boolean;
@@ -697,9 +701,22 @@ export declare class BrowserFlowService {
         proposalDelivery?: string | undefined;
         requestSource: import("./request-source.ts").RequestSource | null;
         requestHistoryRef: string | null;
+        nextAction: import("./task-guidance.ts").NextAction;
+        reason?: string;
     }>;
     /** @param {ResolvedCaller} caller - tool caller. @param  result - owned canonical result. @returns  task identity/state attached without reading any other task. */
     annotate<T extends object>(caller: ResolvedCaller, result: Result<T>): {
+        ok: true;
+        value: {
+            nextAction: import("./task-guidance.ts").NextAction;
+            reason?: string;
+        } & T;
+    } | {
+        task: import("./task-scope.ts").RunScope;
+        taskState: string;
+        contextVersion: number;
+        nextAction: import("./task-guidance.ts").NextAction;
+        reason?: string;
         ok: false;
         error: {
             code: string;
@@ -707,12 +724,8 @@ export declare class BrowserFlowService {
             details?: Record<string, unknown>;
         };
     } | {
-        ok: true;
-        value: T;
-    } | {
-        task: import("./task-scope.ts").RunScope;
-        taskState: string;
-        contextVersion: number;
+        nextAction: import("./task-guidance.ts").NextAction;
+        reason?: string;
         ok: false;
         error: {
             code: string;

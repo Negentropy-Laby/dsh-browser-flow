@@ -9,6 +9,7 @@ export interface TaskProposalAccepted extends ProposalSpec {
     proposalId: string;
     expiresAt: string;
     status: 'awaiting_user_confirmation';
+    nextAction: 'await_review';
 }
 export declare function proposalInputIssue(value: unknown): string | undefined;
 /**

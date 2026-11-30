@@ -1,3 +1,4 @@
+import {proposalGuidance} from './task-guidance.ts'
 import type {RequestHistory, RequestSource} from './request-source.ts'
 import { randomUUID } from 'node:crypto'
 import { failure, success, type Result, type TaskProposalView } from './protocol.ts'
@@ -30,6 +31,7 @@ export interface TaskProposalAccepted extends ProposalSpec {
   proposalId: string
   expiresAt: string
   status: 'awaiting_user_confirmation'
+  nextAction:'await_review'
 }
 
 const RESULT_RETENTION_MS = 120_000
@@ -149,7 +151,7 @@ export class TaskProposalStore {
       proposalId: entry.proposalId,
       ...storedSpec(entry),
       expiresAt: new Date(entry.displayExpiresAt).toISOString(),
-      state: entry.state,
+      state: entry.state,...proposalGuidance(entry.state,entry.error?.code),
       ...(entry.error === undefined ? {} : { error: { ...entry.error } }),
     }
   }
@@ -292,7 +294,7 @@ export class TaskProposalStore {
       proposalId: entry.proposalId,
       ...storedSpec(entry),
       expiresAt: new Date(entry.displayExpiresAt).toISOString(),
-      status: 'awaiting_user_confirmation',
+      status: 'awaiting_user_confirmation',nextAction:'await_review',
     }
   }
 

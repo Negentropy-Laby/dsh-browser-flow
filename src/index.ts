@@ -1,3 +1,4 @@
+import {proposalGuidance,taskGuidance,type Guidance} from './task-guidance.ts'
 import {resolveRequest} from './request-source.ts'
 import {FileGrantCollection} from './file-grants.ts'
 import {taskAsset} from './task-exploration.ts'
@@ -346,6 +347,15 @@ closing: Promise<void> | undefined;
     this.ctx.logger?.error?.('browser-flow: task operation failed; dependent writes remain disabled')
     return failure('task_storage_failed','task operation could not be recorded; release the page and hand off')
   }
+  private readonly readRuns=new WeakMap<LiveAgent,string>()
+  private guidance(access:import('./task-store.ts').TaskAccess):Guidance {
+    const data=this.tasks.openTask(access),agent=this.ctx.agents?.get(access.scope.ownerSessionId)
+    const block=data.unhealthy?'task_storage_failed':data.blocked?'unknown_outcome':!data.readOnly&&!this.tasks.writable?'task_unavailable':undefined
+    return taskGuidance(data.readOnly?'read_only':data.waiting&&data.state==='active'?'awaiting_user':data.state,
+      data.proposalStart?.runId===access.run.runId?data.proposalStart.state:undefined,
+      !!agent&&this.readRuns.get(agent)===access.run.runId,block)
+  }
+
   /** @param {import('./task-store.ts').TaskAccess} access - verified task. @param {boolean} [withGraph] - explicitly request derived graph computation. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<object>} logged task summary. */
   async taskSummary(access: import('./task-store.ts').TaskAccess,withGraph: boolean=false,signal: AbortSignal | undefined=undefined) {
     const data=this.tasks.openTask(access)
@@ -362,7 +372,7 @@ closing: Promise<void> | undefined;
     const actor=this.ctx.agents?.get(access.scope.ownerSessionId)
     if(start&&actor?.status!=='running')start.observedBy=undefined
     const delivery=start?.runId===access.run.runId?(start.state==='notified'&&actor&&start.observedBy===actor?'running':start.state):undefined
-    return {requestSource:data.manifest.requestHistory?.source??null,requestHistoryRef:data.manifest.requestHistory?'request:history':null,...(delivery?{proposalDelivery:delivery}:{}),task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
+    return {...this.guidance(access),requestSource:data.manifest.requestHistory?.source??null,requestHistoryRef:data.manifest.requestHistory?'request:history':null,...(delivery?{proposalDelivery:delivery}:{}),task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
       definition:data.manifest.definitionId ? {id:data.manifest.definitionId,version:data.manifest.definitionVersion,digest:data.manifest.definitionDigest} : null,
       workflow:workflow ? {id:workflow.id,stopBoundary:workflow.stopBoundary} : null,
       ...(exploration?{exploration,assetCoverage:exploration.assetCoverage,usage:'Read graph_overview; add_intent; claim_intent; observe/act; check_evidence; record_fact; finish_intent; prove_goal. Intent is an exploration direction, not a click. Business interpretation is Agent-authored.'}:{}),
@@ -377,9 +387,16 @@ closing: Promise<void> | undefined;
     try {
       const access=this.taskOf(caller)
       const data=this.tasks.openTask(access)
-      return result.ok ? success({...result.value,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length})
-        : {...result,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length}
-    }catch{return result}
+      const guidance=this.guidance(access)
+      return result.ok ? success({...guidance,...result.value,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length})
+        : {...result,...guidance,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length}
+    }catch{
+      const pending=this.proposals.view(caller.sessionId,caller.agentInstanceToken)
+      const code=result.ok?undefined:result.error.code
+      const guidance=code&&['task_unavailable','task_storage_failed','agent_mismatch','connection_stale'].includes(code)
+        ?{nextAction:'blocked' as const,reason:code}:proposalGuidance(pending?.state,pending?.error?.code)
+      return result.ok?success({...guidance,...result.value}):{...result,...guidance}
+    }
   }
 
   /** Resolve an existing routing binding; writes and waits never acquire one. */
@@ -623,6 +640,7 @@ closing: Promise<void> | undefined;
       try{const access=await this.tasks.forSession(caller.sessionId)
         const start=this.tasks.openTask(access).proposalStart
         if(start?.runId===access.run.runId&&this.ctx.agents?.get(caller.sessionId)===caller.agent)start.observedBy=caller.agent
+        if(!detail?.query&&!detail?.ref)this.readRuns.set(caller.agent,access.run.runId)
         return success(detail?.query ? await this.tasks.queryExploration(access,detail.query,this.config.observeMaxChars) : detail?.ref ? await this.tasks.detail(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId) : await this.taskSummary(access,true,signal))}catch(error){return this.taskFailure(error)}
     }
     if(signal?.aborted)return failure('deadline_exceeded','the observation was cancelled before page selection')
@@ -971,7 +989,7 @@ closing: Promise<void> | undefined;
     if(!this.definitionMenu||this.now()-this.definitionMenu.at>=this.config.pollWaitMs){
       this.definitionMenu={at:this.now(),items:listDefinitions(this.tasks.root).map(item=>({id:item.definition.id,workflows:item.definition.workflows.map(row=>({id:row.id,description:row.description}))}))}
     }
-    return Response.json(success({ task:summary,taskBinding,taskProposal,
+    return Response.json(success({ task:summary,taskBinding,taskProposal,...(task?this.guidance(task):taskBinding==='unavailable'?{nextAction:'blocked',reason:'task_unavailable'}:proposalGuidance(taskProposal?.state,taskProposal?.error?.code)),
       definitions:this.definitionMenu.items,
       protocolVersion:PROTOCOL_VERSION,commands: taken.value.commands, dropped: taken.value.dropped, agent, binding }))
   }
@@ -1061,14 +1079,14 @@ closing: Promise<void> | undefined;
         if(binding.kind==='bound'||this.tasks.current(sessionId))return Response.json(failure('task_bound','open the current task'),{status:409})
         const spec=body.spec as import('./task-spec.ts').ProposalSpec
         const edited=this.proposals.edit(sessionId,this.tokenOf(currentAgent),body.proposalId,{...spec,origins:spec.origins??[]})
-        return Response.json(edited.ok?success({taskBinding:'absent',taskProposal:edited.value}):edited,{status:edited.ok?200:409})
+        return Response.json(edited.ok?success({taskBinding:'absent',taskProposal:edited.value,...proposalGuidance('pending')}):edited,{status:edited.ok?200:409})
       }
       if(body.taskOperation==='check-proposal'){
         const proposal=this.proposals.reconcile(sessionId,this.tokenOf(currentAgent),body.proposalId)
         const current=this.tasks.current(sessionId)
         if(current||binding.kind==='bound')return Response.json(success(await this.taskSummary(current??await this.tasks.forSession(sessionId))))
         if(proposal?.state!=='confirming'||proposal.proposalId!==body.proposalId){
-          return Response.json(success({taskBinding:'absent',taskProposal:proposal}))
+          return Response.json(success({taskBinding:'absent',taskProposal:proposal,...proposalGuidance(proposal?.state,proposal?.error?.code)}))
         }
       }
       const confirmed=await this.confirmTaskProposal(sessionId,this.tokenOf(currentAgent),body.proposalId)

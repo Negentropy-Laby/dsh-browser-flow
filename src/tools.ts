@@ -324,7 +324,7 @@ function proposeTaskTool(service: ToolService) {
   return {
     name: 'browser_task_propose',
     description: 'Offer a task to the user in Browser Flow. The panel shows the goal, completion criteria and constraints for confirmation. For the current page, omit origins or discover candidates with browser_tabs. '
-      + 'If the proposal expires or is dismissed, wait for the user to ask again. '+LOG_NOTICE,
+      + 'Follow nextAction. On await_review, stop until the user reviews the card. '+LOG_NOTICE,
     parameters: {
       type: 'object',
       properties: {

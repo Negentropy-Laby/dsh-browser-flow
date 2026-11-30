@@ -55,3 +55,7 @@ Agent 通过 `check_evidence` 提供有界、绑定原始快照的结构化断�
 ### Original request and reviewed versions
 
 The Host links a proposal to the single owner message recorded in the same Harness turn as the tool call. The link contains the Session, message, RPC and journal sequence identifiers. Ambiguous messages, synthetic follow-ups and hosts without the event reader leave the source empty. The task overview exposes `requestHistoryRef`. Read that reference through `browser_observe(view="task", ref="request:history")` to inspect the original proposal and saved edits through confirmation. The task retains the reviewed specifications after a Host restart.
+
+### Task guidance
+
+Model tool successes expose `value.nextAction`. Task-related tool failures carry `nextAction` alongside the error. Panel polling uses the same actions. An unbound Session returns `propose_task`, a pending card `await_review`, and an uncertain creation `check_creation`. An active task starts at `read_task`, then returns `continue_task` after the Agent reads its overview. A human dependency returns `wait_user`. Manual or uncertain notification returns `continue_session` or `check_session` until that read. Terminal history returns `new_session`. A storage or unknown-write block returns `blocked` with its reason.

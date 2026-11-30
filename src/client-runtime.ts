@@ -380,7 +380,7 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
     const proposal=row.view.taskProposal
     if(confirming){
       if(!proposal||proposal.proposalId!==fields.proposalId||proposal.state!=='pending')return runtimeError('proposal_expired','Read the current proposal')
-      row.confirming={proposal:{...proposal,state:'confirming'},agent:row.view.agent?.instance}
+      row.confirming={proposal:{...proposal,state:'confirming',nextAction:'check_creation'},agent:row.view.agent?.instance}
       publish(row,{taskProposal:row.confirming.proposal})
     }
     const revising=route===ROUTES.task&&operation==='revise'

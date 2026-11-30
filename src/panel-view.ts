@@ -1,3 +1,4 @@
+import {proposalGuidance} from './task-guidance.ts'
 /** Task-scoped presentation. The plugin runtime owns browser connections. */
 import type {ReactLike,DiscoveredPage} from './panel.ts'
 import type {PanelUi,PanelTone} from './panel-ui.ts'
@@ -37,7 +38,8 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
  const actionLabels:Record<string,string>={'task-create':'createTask','task-open':'openTask','task-revise':'reviseTask','task-cancel':'cancelTask','task-finish':'finishTask','task-resume':'resumeTask','prepare-file':'prepareFile','stop-task':'stopTask','proposal-edit':'editTask','proposal-save':'saveProposal','proposal-cancel-edit':'cancelEdit','proposal-check':'proposalCheck','proposal-confirm':'proposalConfirm','proposal-dismiss':'proposalDismiss'}
  const label=(key:string)=>m.pending===key?h('span',{className:'bf-status'},ui.dot('ongoing'),t('working')):t(actionLabels[key]??key)
  const action=(key:string,click:()=>void,disabled=false,primary=false)=>button({'data-browser-flow-action':key,onClick:click,disabled,'aria-busy':m.pending===key,variant:primary?'primary':'outline'},label(key))
- const canProposal=!!proposal&&proposal.state==='pending'&&m.connected&&m.liveAgent&&!unavailable
+ const proposalAction=proposalGuidance(proposal?.state,proposal?.error?.code).nextAction
+ const canProposal=!!proposal&&proposalAction==='await_review'&&m.connected&&m.liveAgent&&!unavailable
  const proposalNotice=proposal?(proposal.state==='pending'?t('proposalNotice'):proposal.state==='confirming'?t('proposalConfirmingNotice'):t('proposalFailedNotice')):undefined
  const draft=m.proposalDraft?.proposalId===proposal?.proposalId?m.proposalDraft:undefined
  const listKeys=['criteria','origins','constraints'] as const
@@ -59,7 +61,7 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
    h('div',{className:'bf-actions'},draft?[
      action('proposal-save',()=>a.proposal('save',proposal.proposalId),m.busy||!canProposal,true),
      action('proposal-cancel-edit',()=>a.proposal('cancel-edit',proposal.proposalId),m.busy)
-   ]:proposal.state==='confirming'?action('proposal-check',()=>a.proposal('check',proposal.proposalId),!m.connected||m.busy,true):[
+   ]:proposalAction==='check_creation'?action('proposal-check',()=>a.proposal('check',proposal.proposalId),!m.connected||m.busy,true):[
      action('proposal-confirm',()=>a.proposal('confirm',proposal.proposalId),!canProposal||m.busy,true),
      action('proposal-edit',()=>a.proposal('edit',proposal.proposalId),!canProposal||m.busy),
      action('proposal-dismiss',()=>a.proposal('dismiss',proposal.proposalId),m.busy||unavailable)

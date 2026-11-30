@@ -49,6 +49,7 @@ export interface ResultEnvelope {
 
 /** A bounded Agent proposal rendered to the user before any task exists. */
 export interface TaskProposalView extends ProposalSpec {
+  nextAction?:import('./task-guidance.ts').NextAction
   proposalId: string
   expiresAt: string
   state: 'pending' | 'confirming' | 'failed'
