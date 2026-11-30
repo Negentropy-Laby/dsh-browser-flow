@@ -11,6 +11,7 @@
   "result": {
     "ok": true,
     "value": {
+      "nextAction": "wait_user",
       "wait": {
         "kind": "other_user_input",
         "reason": "A synthetic user decision is missing",
