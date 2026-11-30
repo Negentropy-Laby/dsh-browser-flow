@@ -309,6 +309,7 @@ tail: Promise<void>;
             throw failure
           }
         }
+        if(error instanceof TaskError&&error.code==='stale_observation')throw error
         throw new TaskError('task_storage_failed','task creation was not registered; its new directory was removed if allocated, correct storage before retrying')
       }
     })

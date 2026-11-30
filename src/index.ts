@@ -244,8 +244,8 @@ closing: Promise<void> | undefined;
   /**
    * Propose a task for explicit user confirmation in the panel.
    *
-   * This only reads a durable binding and stores an in-memory proposal. It
-   * never creates a task, writes a journal, or grants page control.
+   * A standalone owner request for the sole current document may start a
+   * read-only inspection. All other requests use the editable proposal.
    * @param caller - exact live caller.
    * @param input - model-supplied goal and origins.
    * @returns Proposal identity, or a named refusal.
@@ -279,13 +279,20 @@ closing: Promise<void> | undefined;
     if (signal?.aborted) return failure('deadline_exceeded', 'task proposal was cancelled')
     if (this.closed) return failure('connection_stale', 'the browser control service was unloaded')
     if (this.ctx.agents?.get(caller.sessionId) !== caller.agent) return failure('agent_mismatch', 'the calling Agent is no longer the registered live Agent for this Session')
+    const request=this.originalRequest(caller)
     if (binding.kind === 'bound') {
+      const existing=this.tasks.current(caller.sessionId)
+      const data=existing&&this.tasks.openTask(existing)
+      if(existing&&data?.state==='active'&&data.manifest.directPage&&request?.source.messageId===data.manifest.requestHistory?.source?.messageId
+        &&value.goal.trim()===data.manifest.goal&&!value.constraints?.length&&!value.criteria?.length
+        &&!value.origins?.some(origin=>!data.manifest.origins.includes(origin))){
+        return success({status:'started',nextAction:'read_task',task:existing.run})
+      }
       return failure('task_bound', 'use browser_observe(view=task) for this Session’s current task; start a new Session for a separate task')
     }
     if (binding.kind === 'unavailable') {
       return failure('task_unavailable', binding.message)
     }
-    const request=this.originalRequest(caller)
     try{
       const started=await this.startReadOnly(caller,signal,request,value)
       if(started)return success({status:'started',nextAction:'read_task',task:started.run})
@@ -421,7 +428,8 @@ closing: Promise<void> | undefined;
     try {
       const access=this.taskOf(caller)
       const data=this.tasks.openTask(access)
-      const guidance=this.guidance(access)
+      const guidance:Guidance=!result.ok&&['task_storage_failed','task_unavailable','unknown_outcome','connection_stale','agent_mismatch'].includes(result.error.code)
+        ?{nextAction:'blocked',reason:result.error.code}:this.guidance(access)
       return result.ok ? success({...guidance,...result.value,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length})
         : {...result,...guidance,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length}
     }catch{
@@ -684,8 +692,12 @@ closing: Promise<void> | undefined;
       try{const access=await this.tasks.forSession(caller.sessionId)
         const start=this.tasks.openTask(access).proposalStart
         if(start?.runId===access.run.runId&&this.ctx.agents?.get(caller.sessionId)===caller.agent)start.observedBy=caller.agent
-        if(!detail?.query&&!detail?.ref)this.readRuns.set(caller.agent,access.run.runId)
-        return success(detail?.query ? await this.tasks.queryExploration(access,detail.query,this.config.observeMaxChars) : detail?.ref ? await this.tasks.detail(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId) : await this.taskSummary(access,true,signal))}catch(error){return this.taskFailure(error)}
+        if(detail?.query)return success(await this.tasks.queryExploration(access,detail.query,this.config.observeMaxChars))
+        if(detail?.ref)return success(await this.tasks.detail(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId))
+        const summary=await this.taskSummary(access,true,signal)
+        if(this.ctx.agents?.get(caller.sessionId)!==caller.agent)return failure('agent_mismatch','the Agent changed while reading the task')
+        this.readRuns.set(caller.agent,access.run.runId)
+        return success({...summary,...this.guidance(access)})}catch(error){return this.taskFailure(error)}
     }
     if(signal?.aborted)return failure('deadline_exceeded','the observation was cancelled before page selection')
     const binding=this.ensureBinding(caller,detail?.pageId)

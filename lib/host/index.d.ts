@@ -140,8 +140,8 @@ export declare class BrowserFlowService {
     /**
      * Propose a task for explicit user confirmation in the panel.
      *
-     * This only reads a durable binding and stores an in-memory proposal. It
-     * never creates a task, writes a journal, or grants page control.
+     * A standalone owner request for the sole current document may start a
+     * read-only inspection. All other requests use the editable proposal.
      * @param caller - exact live caller.
      * @param input - model-supplied goal and origins.
      * @returns Proposal identity, or a named refusal.

@@ -474,6 +474,8 @@ it('pins a direct inspection to its original document and refuses file grants an
   const replies=await Promise.all([1,2].map(()=>tool.execute({goal:'核对当前页面'},exec)))
   assert.ok(replies.every(r=>r.ok),JSON.stringify(replies))
   const access=service.tasks.current(agent.id)!,manifest=service.tasks.openTask(access).manifest
+  const repeated=await tool.execute({goal:'核对当前页面'},exec)
+  assert.ok(repeated.ok);assert.equal((repeated.value as {task:{taskId:string}}).task.taskId,access.scope.taskId)
   assert.equal(manifest.schemaVersion,4)
   assert.equal(manifest.requestHistory?.source?.messageId,'message-1')
   assert.deepEqual(manifest.criteria,['核对当前页面'])
