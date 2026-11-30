@@ -42,7 +42,7 @@ Agent 通过 `check_evidence` 提供有界、绑定原始快照的结构化断�
 
 登录、文件选择等实际缺失条件使用 `await_user`；用户提供新输入后在面板恢复。新的 `page_authorization` 等待被拒绝；旧日志保留可读，恢复时核验当前自动绑定。恢复本身不证明成功。未知写入结果阻断后续写入，跨重启、修订和新 run 保留；只允许安全读取、断开及交接。
 
-`browser_release` 断开当前页面绑定，轮询不会恢复它；后续显式页面读取可重新绑定。面板“停止任务”先阻止本地派发再请求 Host 取消任务；停用插件停止整个后台运行时。关闭面板不会停止执行。导航、重连或 Agent 替换后重新读取即可恢复，不要求重新授权，旧命令和引用仍然失效。
+`browser_release` 断开当前页面绑定，轮询不会恢复它；后续显式页面读取可重新绑定。面板“停止任务”先阻止本地派发再请求 Host 取消任务；停用插件停止整个后台运行时。关闭面板不会停止执行。通过任务卡创建的任务在导航、重连或 Agent 替换后可重新读取，不要求重新授权，旧命令和引用仍然失效。
 
 每次显式证据读取重新检查原件。完成后的原件缺失或篡改会显示为不可复核；历史完成记录保留，不自动重新执行业务。面板轮询只显示最后检查的事实，不建立新证明。
 
@@ -52,14 +52,23 @@ Agent 通过 `check_evidence` 提供有界、绑定原始快照的结构化断�
 
 技术验收、真实模型自主探索、正常 Desktop Session 接线和真实业务验收分别记录并绑定同一候选。P2/P3 展示、跨任务共享及辅助工具不阻塞本轮 P0/P1 能力。
 
-### Original request and reviewed versions
+### 原始消息与提案版本
 
-The Host links a proposal to the single owner message recorded in the same Harness turn as the tool call. The link contains the Session, message, RPC and journal sequence identifiers. Ambiguous messages, synthetic follow-ups and hosts without the event reader leave the source empty. The task overview exposes `requestHistoryRef`. Read that reference through `browser_observe(view="task", ref="request:history")` to inspect the original proposal and saved edits through confirmation. The task retains the reviewed specifications after a Host restart.
+Host 从执行工具的同一轮 Session 日志中读取用户原始消息，并保存 Session ID、消息 ID、RPC 请求 ID 和日志序号。若消息来源不唯一、输入由插件续跑产生，或宿主缺少事件读取接口，来源为空。读取任务摘要中的 `requestHistoryRef`（`browser_observe(view="task", ref="request:history")`），可以核对原始提案和历次保存的修改。任务重启后仍可读取这些记录。
 
-### Task guidance
+### 下一步动作
 
-Model tool successes expose `value.nextAction`. Task-related tool failures carry `nextAction` alongside the error. Panel polling uses the same actions. An unbound Session returns `propose_task`, a pending card `await_review`, and an uncertain creation `check_creation`. An active task starts at `read_task`, then returns `continue_task` after the Agent reads its overview. A human dependency returns `wait_user`. Manual or uncertain notification returns `continue_session` or `check_session` until that read. Terminal history returns `new_session`. A storage or unknown-write block returns `blocked` with its reason.
+工具成功时返回 `value.nextAction`，任务相关错误在错误旁返回 `nextAction`。面板轮询使用同一组动作。
 
-### Direct read of the current document
+| 状态 | nextAction |
+| --- | --- |
+| 无任务，待审阅，创建结果待核对 | `propose_task`、`await_review`、`check_creation` |
+| 已创建，Agent 已读取任务概要 | `read_task`、`continue_task` |
+| 等待用户输入 | `wait_user` |
+| 需要人工续跑，通知结果未知 | `continue_session`、`check_session` |
+| 已结束或仅供查看的旧任务 | `new_session` |
+| 存储异常或写入结果未知 | `blocked`，原因见 `reason` |
 
-With one ordinary page in the Session, the standalone owner instruction “核对当前页面” (also “请核对当前页面”, “check the current page” or “inspect the current page”) can start a read-only exploration in the current turn. The Host uses the original message, pins the current guest, connection, document and origin, and records the same text as the completion condition. The Agent reads the task and gathers evidence. This path has no confirmation callback or continuation notification. Page writes, file grants and task revisions are refused, including after restart. Navigation or reconnection requires a new task to inspect the changed document. Other instructions, multiple candidates, missing message identity or extra proposed requirements follow the editable review flow.
+### 当前文档的只读直启
+
+当会话只有一个可用网页时，独立的用户消息“核对当前页面”或“请核对当前页面”可以在当前轮次直接开始只读任务。英文支持 “check the current page” 和 “inspect the current page”，可加 “please”。Host 以原始消息为目标和完成条件，并固定当时的页面、连接、源站和文档。Agent 读取任务并收集证据。此类任务拒绝网页写入、文件准备和任务修订，重启后限制仍然生效。导航或重新连接后需要新建任务。其他需求、多个候选页、无法核实消息来源或提案增加条件时，走任务卡审阅流程。

@@ -65,6 +65,8 @@ graph availability do not establish business acceptance.
 
 ## Use a task
 
+With one available page, the standalone request “check the current page” (or “核对当前页面”) starts a read-only task for that document. A navigation or reconnection ends its page access. For uploads, page changes or additional requirements, use the review flow below. Tool results include `nextAction`, and the task overview links the original request and saved proposal versions.
+
 1. Open the page in the Session's Sidebar Browser and log in if needed. In chat,
    describe what you want the Agent to do and how you will know it is done.
    For example, ask it to check the orders on the current page. The Agent can
@@ -247,6 +249,4 @@ Host and Client together with the packaged Go graph kernel v6. The Host and
 kernel communicate over graph RPC v2. Existing generation 1 and 2 task journals
 keep their original formats.
 
-New exploration tasks use generation 3. Use `list_goals` to link each direction to a current goal. Task views prioritize unresolved goals and recheck comparable evidence. See the [exploration contract](docs/exploration-contract.md).
-
-单一页面上的独立指令“核对当前页面”可直接开始只读核对。Host 保存原始消息引用，限定当时的页面与文档。上传、修改页面和多目标任务仍通过可编辑任务卡确认。工具结果的 `nextAction` 指示等待审阅、核对创建或继续当前任务。详见[任务流程](docs/workflow.md)。
+Reviewed exploration tasks use generation 3. Direct current-document inspections use generation 4. Use `list_goals` to link each direction to a current goal. Task views prioritize unresolved goals and recheck comparable evidence. See the [exploration contract](docs/exploration-contract.md).

@@ -1,6 +1,6 @@
 # Generic exploration contract
 
-Priority: P0 (G1). Browser Flow v5, journal generation 3, kernel v6, RPC v2.
+Priority: P0 (G1). Browser Flow v5, journal generations 3 and 4, kernel v6, RPC v2.
 
 The plugin lifecycle enables browser capability. Session pages bind automatically
 on page reads or explicit file input; browser-control and page approval are not
@@ -22,7 +22,7 @@ receipts cannot prove goals. A fact's business interpretation is Agent-authored;
 Host checks never become an independent business verdict.
 
 Generation 1 tasks keep their original format and behavior. New generic tasks
-use workflowRef exploration and generation 3. Existing generation 2 tasks keep their original direction format. Every generation 3 direction links to one or more distinct goals in its own run through an intent → goal (serves_goal) relation. Read list_goals before add_intent. No implicit migration, URL-based
+use workflowRef exploration. Reviewed tasks use generation 3. Direct read-only inspections use generation 4 and retain their source document restriction. Existing generation 2 tasks keep their original direction format. Every direction in either generation links to one or more distinct goals in its own run through an intent → goal (serves_goal) relation. Read list_goals before add_intent. No implicit migration, URL-based
 resource identity, cross-run proof, scope widening or page-action replay is allowed.
 Existing page tools carry the new semantic operations. New observations override
 all Host-owned flags and identities; source content is untrusted data.
@@ -77,7 +77,7 @@ XLSX traversal and page file materialization. Legacy workbook restrictions,
 lexical personnel values, upload MIME/events and observer lifecycle are preserved;
 only the generic page strategy requires a secure-context digest.
 
-Generation 3 exposes recorded and effective goal state. A new file snapshot from the same Host-identified source, or a page snapshot of the same document, view and target, re-evaluates stored assertions against the latest comparable original. Historical partial snapshots without a recorded target can verify their own contents. Inspect the check asset for its comparison references. A conflict or
+Both generations expose recorded and effective goal state. A new file snapshot from the same Host-identified source, or a page snapshot of the same document, view and target, re-evaluates stored assertions against the latest comparable original. Historical partial snapshots without a recorded target can verify their own contents. Inspect the check asset for its comparison references. A conflict or
 unavailable comparison withdraws that proof. A goal with another valid proof
 stays met. Historical completion remains visible. Explicit reads recheck originals
 without dispatching actions. The current work set lists unresolved goals, related

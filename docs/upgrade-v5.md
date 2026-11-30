@@ -42,7 +42,7 @@ consumed. Repeated identity-equal binding does not reset execution state.
 `"current_bound_document"`. These describe current routing, not a user grant.
 Old tool descriptions or cached Client bundles must be reloaded with the Host.
 
-The Host reads journal generations 1 and 2 and writes generation 3 for new exploration tasks. Reload the packaged Go kernel v6 with the Host. It accepts unverified goals and validates direction-to-goal edges. The handshake rejects kernel v5. Graph RPC uses v2 and cold summaries use `structural-v1`. No history is rewritten and no command is replayed. The Windows x64
+The Host reads journal generations 1 and 2 and writes generation 3 for reviewed explorations and generation 4 for direct read-only inspections. Reload the packaged Go kernel v6 with the Host. It accepts unverified goals and validates direction-to-goal edges. The handshake rejects kernel v5. Graph RPC uses v2 and cold summaries use `structural-v1`. No history is rewritten and no command is replayed. The Windows x64
 helper remains the packaged production graph worker. Unknown write outcomes
 remain blocked across restarts, revisions and new bindings.
 
@@ -53,7 +53,7 @@ environment. See [testing](testing.md), [workflow](workflow.md) and the
 
 ### Exploration journals
 
-New generic tasks use generation 3. Supply goal_ids from list_goals on every add_intent item. Open existing generation 2 tasks with their original direction format. Generation 1 local workflows retain their recorded behavior. An older Host cannot write generation 3 journals. Reload the matched Host and Client.
+Generation 4 retains generation 3 goal and evidence semantics and restricts browser access to the original document. Supply goal_ids from list_goals on every add_intent item. Open existing generation 2 tasks with their original direction format. Generation 1 local workflows retain their recorded behavior. An older Host cannot write generation 3 journals. Reload the matched Host and Client.
 
 ## Agent-proposed tasks
 
