@@ -43,3 +43,5 @@ Pending proposals expire after 10 minutes by default and are cleared when the
 Host reloads. `taskProposalTtlMs` defaults to 600000 (range 10000–3600000).
 `taskProposalLimit` defaults to 128 (range 1–512). Existing tasks, journals
 and file grants require no migration.
+
+A direct current-page inspection uses generation 4 storage. Earlier Hosts can inspect its history. Use a new Session for a different document.

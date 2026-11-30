@@ -39,8 +39,8 @@ export function resolveRequest(sessionId:string, callId:string|undefined, events
 }
 
 /** Check the ownership and bounded snapshots recovered from a task journal. */
-export function validRequestHistory(value:unknown,sessionId:string):value is RequestHistory {
-  if(!isRecord(value)||!Array.isArray(value.versions)||value.versions.length<1||value.versions.length>33)return false
+export function validRequestHistory(value:unknown,sessionId:string,direct=false):value is RequestHistory {
+  if(!isRecord(value)||!Array.isArray(value.versions)||(direct?value.versions.length!==0:value.versions.length<1)||value.versions.length>33)return false
   const source=value.source
   return (source===null||isRecord(source)&&source.sessionId===sessionId&&identifier(source.messageId)&&identifier(source.rpcId)
     &&Number.isSafeInteger(source.seq)&&Number(source.seq)>=0)

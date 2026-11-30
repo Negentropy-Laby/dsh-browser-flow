@@ -57,3 +57,6 @@ export function taskFileMode(m:{schemaVersion?:number;adapter:string;workflowRef
   if((m.schemaVersion===2||m.schemaVersion===3)&&m.adapter==='generic'&&m.workflowRef==='exploration')return 'generic'
   return m.adapter==='bjrsj'&&m.workflowRef==='import'?'legacy_import':'none'
 }
+
+/** Generations with goal-linked intents and evidence freshness checks. */
+export const hasGoalLinks=(version:unknown)=>version===3||version===4

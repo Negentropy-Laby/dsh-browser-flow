@@ -88,7 +88,7 @@ import { pagePolicy, navigationVerdict } from './task-adapters.ts'
 import { TaskStore, TaskError, type BindingRead } from './task-store.ts'
 import { TaskProposalStore, proposalInputIssue, type TaskProposalAccepted } from './task-proposal.ts'
 import { sameRunScope } from './task-scope.ts'
-import { randomUUID } from 'node:crypto'
+import { createHash,randomUUID } from 'node:crypto'
 import { Config, resolveConfig } from './config.ts'
 import { PROTOCOL_VERSION, ROUTE_PREFIX, failure, success, validateHello, validateResult } from './protocol.ts'
 import { join } from 'node:path'
@@ -201,7 +201,7 @@ closing: Promise<void> | undefined;
   /** @param {ResolvedCaller} caller - original Agent. @param {import('./task-store.ts').TaskAccess} access - original task/run. @param  lease - original lease. @param {string} stamp - captured binding. @param {boolean} [write] - enforce task write admission. @returns {void} no changed binding is allowed to reach a guest. */
   assertCurrent(caller: ResolvedCaller,access: import('./task-store.ts').TaskAccess,lease: ControlLease,stamp: string,write: boolean=true) : void {
     this.tasks.openTask(access,write)
-    if(this.closed || this.taskTransitions.has(caller.sessionId) || this.ctx.agents?.get(caller.sessionId)!==caller.agent || lease.state!=='active' || this.state.leaseFor(caller.agent,caller.agentInstanceToken,caller.sessionId)!==lease || this.leaseStamp(lease)!==stamp)throw new TaskError('revoked','the task or page binding changed during the operation; no new page dispatch is permitted')
+    if(this.closed || this.taskTransitions.has(caller.sessionId) || this.ctx.agents?.get(caller.sessionId)!==caller.agent || lease.state!=='active' || this.state.leaseFor(caller.agent,caller.agentInstanceToken,caller.sessionId)!==lease || !this.leaseOf(caller).ok || this.leaseStamp(lease)!==stamp)throw new TaskError('revoked','the task or page binding changed during the operation; no new page dispatch is permitted')
   }
   /**
    * Token for one live Agent object, minted on first sight.
@@ -225,7 +225,7 @@ closing: Promise<void> | undefined;
    * @param {ToolExec} exec - tool execution context.
    * @returns  caller verdict.
    */
-  resolveCaller(exec: Pick<ToolExec,'agent'> & Partial<Pick<ToolExec,'signal'|'callId'|'rootCallId'>>) {
+  resolveCaller(exec: Pick<ToolExec,'agent'> & Partial<Pick<ToolExec,'signal'|'callId'|'rootCallId'>>):Result<ResolvedCaller> {
     const agent = exec?.agent
     if (agent === undefined || agent === null) {
       return failure('no_live_agent', 'this tool runs only inside an Agent turn; start the Session\'s Agent first')
@@ -238,7 +238,7 @@ closing: Promise<void> | undefined;
     if (registered !== agent) {
       return failure('agent_mismatch', 'the calling Agent is not the registered live Agent for this Session')
     }
-    return success({ agent, sessionId, agentInstanceToken: this.tokenOf(agent),callId:exec.rootCallId??exec.callId })
+    return success({ agent, sessionId, agentInstanceToken: this.tokenOf(agent),...(exec.rootCallId||exec.callId?{callId:exec.rootCallId??exec.callId}:{}) })
   }
 
   /**
@@ -250,7 +250,7 @@ closing: Promise<void> | undefined;
    * @param input - model-supplied goal and origins.
    * @returns Proposal identity, or a named refusal.
    */
-  async proposeTask(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted>> {
+  async proposeTask(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted|{status:"started";nextAction:"read_task";task:import("./task-scope.ts").RunScope}>> {
     return this.own(() => this.proposeOwned(caller, input, signal))
   }
 
@@ -261,7 +261,7 @@ closing: Promise<void> | undefined;
    * @param input - model-supplied goal and origins.
    * @returns Proposal identity, or a named refusal.
    */
-  private async proposeOwned(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted>> {
+  private async proposeOwned(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted|{status:"started";nextAction:"read_task";task:import("./task-scope.ts").RunScope}>> {
     if (signal?.aborted) return failure('deadline_exceeded', 'task proposal was cancelled')
     if (this.closed) return failure('connection_stale', 'the browser control service was unloaded')
     const issue = proposalInputIssue(input)
@@ -285,11 +285,45 @@ closing: Promise<void> | undefined;
     if (binding.kind === 'unavailable') {
       return failure('task_unavailable', binding.message)
     }
-    const session=caller.agent.session
-    const request=session?.id===caller.sessionId&&caller.callId?resolveRequest(caller.sessionId,caller.callId,session.snapshotEvents?.()??[]):undefined
+    const request=this.originalRequest(caller)
+    try{
+      const started=await this.startReadOnly(caller,signal,request,value)
+      if(started)return success({status:'started',nextAction:'read_task',task:started.run})
+    }catch(error){return this.taskFailure(error)}
     return this.proposals.propose(caller.sessionId, caller.agentInstanceToken, {
       ...value,origins:value.origins??[],
     },request?.source)
+  }
+
+  private originalRequest(caller:ResolvedCaller){
+    const session=caller.agent.session
+    return session?.id===caller.sessionId&&caller.callId?resolveRequest(caller.sessionId,caller.callId,session.snapshotEvents?.()??[]):undefined
+  }
+  private pageKey(connection:import('./state.ts').PanelConnection,page:import('./state.ts').PanelPage){
+    return createHash('sha256').update(JSON.stringify([connection.instanceId,connection.generation,page.lease,page.partition,page.documentToken])).digest('hex')
+  }
+  private onlyPage(sessionId:string){
+    this.state.expireIdleConnections(this.config.connectionIdleMs)
+    const pages=this.routingConnections(sessionId).flatMap(connection=>connection.pages.flatMap(page=>{
+      if(connection.retiredDocuments?.has(page.lease))return []
+      try{
+        const url=new URL(page.url)
+        return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?[{origin:url.origin,key:this.pageKey(connection,page)}]:[]
+      }catch{return []}
+    }))
+    return pages.length===1?pages[0]:undefined
+  }
+  private async startReadOnly(caller:ResolvedCaller,signal:AbortSignal|undefined,request=this.originalRequest(caller),input?:import('./task-spec.ts').ProposalSpec){
+    const goal=request?.text?.trim()
+    if(!request||!goal||!/^(?:(?:请)?核对当前页面[。！]?|(?:please )?(?:check|inspect) the current page[.!]?)$/iu.test(goal))return
+    const page=this.onlyPage(caller.sessionId)
+    if(!page||input&&(input.goal.trim()!==goal||input.constraints?.length||input.criteria?.length||input.origins?.some(origin=>origin!==page.origin)))return
+    const admit=()=>!this.closed&&!signal?.aborted&&this.ctx.agents?.get(caller.sessionId)===caller.agent
+      &&!this.proposals.view(caller.sessionId,caller.agentInstanceToken)&&this.onlyPage(caller.sessionId)?.key===page.key
+      &&this.originalRequest(caller)?.source.messageId===request.source.messageId
+    if(!admit())return
+    return this.tasks.create(caller.sessionId,{goal,origins:[page.origin],criteria:[goal]},
+      undefined,{source:request.source,versions:[]},{page:page.key,admit})
   }
 
   /**
@@ -372,7 +406,7 @@ closing: Promise<void> | undefined;
     const actor=this.ctx.agents?.get(access.scope.ownerSessionId)
     if(start&&actor?.status!=='running')start.observedBy=undefined
     const delivery=start?.runId===access.run.runId?(start.state==='notified'&&actor&&start.observedBy===actor?'running':start.state):undefined
-    return {...this.guidance(access),requestSource:data.manifest.requestHistory?.source??null,requestHistoryRef:data.manifest.requestHistory?'request:history':null,...(delivery?{proposalDelivery:delivery}:{}),task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
+    return {...(data.manifest.directPage?{accessMode:'current_document_read_only' as const}:{}),...this.guidance(access),requestSource:data.manifest.requestHistory?.source??null,requestHistoryRef:data.manifest.requestHistory?'request:history':null,...(delivery?{proposalDelivery:delivery}:{}),task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
       definition:data.manifest.definitionId ? {id:data.manifest.definitionId,version:data.manifest.definitionVersion,digest:data.manifest.definitionDigest} : null,
       workflow:workflow ? {id:workflow.id,stopBoundary:workflow.stopBoundary} : null,
       ...(exploration?{exploration,assetCoverage:exploration.assetCoverage,usage:'Read graph_overview; add_intent; claim_intent; observe/act; check_evidence; record_fact; finish_intent; prove_goal. Intent is an exploration direction, not a click. Business interpretation is Agent-authored.'}:{}),
@@ -409,11 +443,15 @@ closing: Promise<void> | undefined;
     if(lease.task){
       const access=this.tasks.current(caller.sessionId)
       if(!access||!sameRunScope(access.run,lease.task))return failure('stale_observation','observe the current task page')
-      try{this.tasks.assertPage(access,page.url)}catch(error){return this.taskFailure(error)}
+      try{this.tasks.assertPage(access,page.url);this.assertDirectPage(access,connection!,page)}catch(error){return this.taskFailure(error)}
     }
     return success(lease)
   }
 
+  private assertDirectPage(access:import('./task-store.ts').TaskAccess,connection:import('./state.ts').PanelConnection,page:import('./state.ts').PanelPage){
+    const key=this.tasks.openTask(access).manifest.directPage
+    if(key&&key!==this.pageKey(connection,page))throw new TaskError('task_scope_mismatch','this read-only task is limited to its original page and document')
+  }
   /** Hide superseded reports of the same guest or restored sidebar tab. */
   private routingConnections(sessionId:string){
     const connections=this.state.connectionsFor(sessionId)
@@ -449,7 +487,7 @@ closing: Promise<void> | undefined;
         if(!prior||isHeld||!priorHeld&&(connection.lastSeen>prior.connection.lastSeen||connection.lastSeen===prior.connection.lastSeen&&connection.instanceId<prior.connection.instanceId))candidates.set(page.lease,{connection,page})
       }
       const inScope=(candidate:Candidate)=>{
-        try{this.tasks.assertPage(access,candidate.page.url);return true}
+        try{this.tasks.assertPage(access,candidate.page.url);this.assertDirectPage(access,candidate.connection,candidate.page);return true}
         catch(error){if(error instanceof TaskError&&error.code==='task_scope_mismatch')return false;throw error}
       }
       let selected=pageId===undefined&&held?.task&&sameRunScope(held.task,access.run)?candidates.get(held.lease):pageId===undefined?undefined:candidates.get(pageId)
@@ -465,6 +503,7 @@ closing: Promise<void> | undefined;
       }
       this.tasks.assertPage(access,selected.page.url)
       const {connection,page}=selected
+      this.assertDirectPage(access,connection,page)
       const bound=this.state.bindPage({task:access.run,sessionId:caller.sessionId,agent:caller.agent,agentInstanceToken:caller.agentInstanceToken,
         connectionInstanceId:connection.instanceId,connectionGeneration:connection.generation,lease:page.lease,partition:page.partition,documentToken:page.documentToken,tabId:page.tabId})
       this.fileGrants.prune()
@@ -635,6 +674,11 @@ closing: Promise<void> | undefined;
     ref: string;
     offset: number;projectionId?:string;query?:unknown;documentToken?:string;elementRef?:string;pageId?:string;
 }) {
+    if((view==='task'||view==='page'||!view)&&!detail&&!this.tasks.current(caller.sessionId)){
+      try{
+        if((await this.tasks.readBinding(caller.sessionId)).kind==='absent')await this.startReadOnly(caller,signal)
+      }catch(error){return this.taskFailure(error)}
+    }
     if(view==='file'){try{const access=await this.tasks.forSession(caller.sessionId);if(!detail?.ref)throw new TaskError('invalid_request','file snapshot ref required');return success(await this.tasks.fileView(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId))}catch(error){return this.taskFailure(error)}}
     if(view==='task'){
       try{const access=await this.tasks.forSession(caller.sessionId)

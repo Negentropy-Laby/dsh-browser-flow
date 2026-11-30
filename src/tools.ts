@@ -323,7 +323,7 @@ function waitTool(service: ToolService, config: import('./config.ts').BrowserFlo
 function proposeTaskTool(service: ToolService) {
   return {
     name: 'browser_task_propose',
-    description: 'Offer a task to the user in Browser Flow. The panel shows the goal, completion criteria and constraints for confirmation. For the current page, omit origins or discover candidates with browser_tabs. '
+    description: 'For an explicit read-only “check the current page” request, first read browser_observe(view=task). Otherwise offer a task in Browser Flow. The panel shows the goal, completion criteria and constraints for confirmation. For the current page, omit origins or discover candidates with browser_tabs. '
       + 'Follow nextAction. On await_review, stop until the user reviews the card. '+LOG_NOTICE,
     parameters: {
       type: 'object',

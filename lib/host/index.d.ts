@@ -136,22 +136,7 @@ export declare class BrowserFlowService {
      * @param {ToolExec} exec - tool execution context.
      * @returns  caller verdict.
      */
-    resolveCaller(exec: Pick<ToolExec, 'agent'> & Partial<Pick<ToolExec, 'signal' | 'callId' | 'rootCallId'>>): {
-        ok: false;
-        error: {
-            code: string;
-            message: string;
-            details?: Record<string, unknown>;
-        };
-    } | {
-        ok: true;
-        value: {
-            agent: LiveAgent;
-            sessionId: string;
-            agentInstanceToken: string;
-            callId: string | undefined;
-        };
-    };
+    resolveCaller(exec: Pick<ToolExec, 'agent'> & Partial<Pick<ToolExec, 'signal' | 'callId' | 'rootCallId'>>): Result<ResolvedCaller>;
     /**
      * Propose a task for explicit user confirmation in the panel.
      *
@@ -161,7 +146,11 @@ export declare class BrowserFlowService {
      * @param input - model-supplied goal and origins.
      * @returns Proposal identity, or a named refusal.
      */
-    proposeTask(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted>>;
+    proposeTask(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted | {
+        status: "started";
+        nextAction: "read_task";
+        task: import("./task-scope.ts").RunScope;
+    }>>;
     /**
      * Admitted proposal work, drained by shutdown, that rechecks both the live
      * Agent and unload state after the binding read before touching memory.
@@ -170,6 +159,10 @@ export declare class BrowserFlowService {
      * @returns Proposal identity, or a named refusal.
      */
     private proposeOwned;
+    private originalRequest;
+    private pageKey;
+    private onlyPage;
+    private startReadOnly;
     /**
      * Confirm one panel-visible proposal using its original stored text.
      * @param sessionId - current panel Session.
@@ -466,6 +459,7 @@ export declare class BrowserFlowService {
         requestHistoryRef: string | null;
         nextAction: import("./task-guidance.ts").NextAction;
         reason?: string;
+        accessMode?: "current_document_read_only" | undefined;
     } | {
         businessVerdict: string;
         writeBlocked: boolean;
@@ -703,6 +697,7 @@ export declare class BrowserFlowService {
         requestHistoryRef: string | null;
         nextAction: import("./task-guidance.ts").NextAction;
         reason?: string;
+        accessMode?: "current_document_read_only" | undefined;
     }>;
     /** @param {ResolvedCaller} caller - tool caller. @param  result - owned canonical result. @returns  task identity/state attached without reading any other task. */
     annotate<T extends object>(caller: ResolvedCaller, result: Result<T>): {
@@ -745,6 +740,7 @@ export declare class BrowserFlowService {
         ok: true;
         value: ControlLease;
     };
+    private assertDirectPage;
     /** Hide superseded reports of the same guest or restored sidebar tab. */
     private routingConnections;
     /** Page reads and explicit file inputs select a target while the plugin is loaded. */

@@ -463,6 +463,58 @@ function sourceTurn(text:string,callId='call-1') {
   ]
 }
 
+it('pins a direct inspection to its original document and refuses file grants and revisions after restart',async t=>{
+  const {agent,ctx,root,tools,service}=await proposalPanel(t)
+  Object.assign(agent.session,{snapshotEvents:()=>sourceTurn('核对当前页面')})
+  const page={lease:'guest-1',partition:'part-1',url:'https://example.test/a',documentToken:'doc-1'}
+  const poll=(pages:typeof page[])=>service.handlePoll(request('/api/browser-flow/poll',{sessionId:agent.id,instanceId:'panel-1',connectionGeneration:1,pages}))
+  await poll([page])
+  const exec={agent,callId:'call-1',signal:new AbortController().signal}
+  const tool=tools.get('browser_task_propose')!
+  const replies=await Promise.all([1,2].map(()=>tool.execute({goal:'核对当前页面'},exec)))
+  assert.ok(replies.every(r=>r.ok),JSON.stringify(replies))
+  const access=service.tasks.current(agent.id)!,manifest=service.tasks.openTask(access).manifest
+  assert.equal(manifest.schemaVersion,4)
+  assert.equal(manifest.requestHistory?.source?.messageId,'message-1')
+  assert.deepEqual(manifest.criteria,['核对当前页面'])
+  const caller=service.resolveCaller(exec);assert.ok(caller.ok)
+  assert.ok(service.ensureBinding(caller.value).ok)
+  await assert.rejects(service.tasks.beginAttempt(access,'click'),{code:'task_read_only'})
+  await assert.rejects(service.tasks.beginAttempt(access,'prepare_file'),{code:'task_read_only'})
+  await assert.rejects(service.tasks.revise(access,{goal:'Upload instead'}),{code:'task_read_only'})
+  await poll([{...page,documentToken:'doc-2'}])
+  assert.equal(service.ensureBinding(caller.value,page.lease).ok,false)
+  assert.equal((await service.taskSummary(access)).fileMode,'none')
+  await service.close()
+  const reopened=new BrowserFlowService(ctx,resolveConfig({localTasksDir:join(root,'tasks')}))
+  try{
+    const recovered=await reopened.tasks.forSession(agent.id)
+    assert.equal(reopened.tasks.openTask(recovered).manifest.directPage,manifest.directPage)
+    await assert.rejects(reopened.tasks.beginAttempt(recovered,'upload'),{code:'task_read_only'})
+  }finally{await reopened.close()}
+})
+
+it('keeps ambiguous targets, expanded goals and compound instructions in review',async t=>{
+  const {agent,service,tools}=await proposalPanel(t)
+  let message='核对当前页面'
+  Object.assign(agent.session,{snapshotEvents:()=>sourceTurn(message)})
+  const page={lease:'guest-1',partition:'part-1',url:'https://example.test/a',documentToken:'doc-1'}
+  const tool=tools.get('browser_task_propose')!
+  for(const [pages,text,goal] of [
+    [[page,{...page,lease:'guest-2'}],message,message],
+    [[page],message,'Upload the report'],
+    [[page],'核对当前页面并上传','核对当前页面'],
+  ] as [typeof page[],string,string][]){
+    await service.handlePoll(request('/api/browser-flow/poll',{sessionId:agent.id,instanceId:'panel-1',connectionGeneration:1,pages}))
+    message=text
+    const reply=await tool.execute({goal},{agent,callId:'call-1',signal:new AbortController().signal})
+    assert.ok(reply.ok);const value=reply.value as TaskProposalAccepted
+    assert.equal(value.nextAction,'await_review')
+    assert.ok(service.dismissTaskProposal(agent.id,value.proposalId).ok)
+    assert.equal(service.tasks.current(agent.id),undefined)
+  }
+})
+
 it('recovers the owner message and each reviewed spec from the durable task',async t=>{
   const {agent,ctx,root,tools,service,post}=await proposalPanel(t)
   Object.assign(agent.session,{snapshotEvents:()=>sourceTurn('Review the report')})

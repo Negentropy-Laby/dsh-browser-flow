@@ -1,9 +1,11 @@
+import {hasGoalLinks} from './task-scope.ts'
 import {validConditions as conditions} from './task-spec.ts'
 import {isRecord as record} from './object.ts'
 import {DerivedCache,immutableValue} from './derived-cache.ts'
 export type TaskScope = import("./task-scope.ts").TaskScope;
 export type RunScope = import("./task-scope.ts").RunScope;
 export type Manifest = {
+    directPage?:string;
     requestHistory?:import('./request-source.ts').RequestHistory;
     schemaVersion?: number;
     scope: TaskScope;
@@ -234,12 +236,20 @@ tail: Promise<void>;
     return result
   }
   /** @param {string} sessionId - caller's verified Session. @param {unknown} raw - user task declaration. @returns {Promise<TaskAccess>} newly created task, permanently owned by this Session. */
-  async create(sessionId: string,raw: unknown,proposalId?:string,requestHistory?:import('./request-source.ts').RequestHistory) : Promise<TaskAccess> {
+  async create(sessionId: string,raw: unknown,proposalId?:string,requestHistory?:import('./request-source.ts').RequestHistory,direct?:{page:string;admit:()=>boolean}) : Promise<TaskAccess> {
     await this.initialize()
     return this.serial(async()=>{
       if (this.closed || !this.writable || !this.root || !this.runtime || !this.profileId) throw new TaskError('task_unavailable','task storage is closed')
       const creationFailure=this.creationFailures.get(sessionId)
       if(creationFailure)throw creationFailure
+      if(direct){
+        if(!direct.admit())throw new TaskError('stale_observation','the original request or page changed before the read-only task started')
+        const existing=this.current(sessionId)
+        if(existing){
+          const manifest=this.openTask(existing).manifest
+          if(manifest.directPage===direct.page&&manifest.requestHistory?.source?.messageId===requestHistory?.source?.messageId)return existing
+        }
+      }
       if (this.bindings.has(sessionId)) throw new TaskError('task_bound','this Session already owns a task; use a new Session for another batch')
       if (!record(raw) || Object.keys(raw).some(key=>!['definitionId','workflowRef','goal','constraints','criteria','origins'].includes(key)) || !text(raw.goal,2000)
         || !conditions(raw.constraints ?? []) || !conditions(raw.criteria ?? [])) throw new TaskError('invalid_request','supply a bounded goal, constraints and criteria')
@@ -256,7 +266,7 @@ tail: Promise<void>;
       if (!validOrigins(origins,!snapshot) || (snapshot && raw.origins !== undefined)) throw new TaskError('invalid_request','task scope accepts exact HTTP(S) origins; omit it for this Session’s ordinary web pages')
       const taskId=('task-'+randomUUID() as import('./task-scope.ts').TaskId)
       const scope={profileId:this.profileId,taskId,ownerSessionId:sessionId,scopeRevision:1}
-       const manifest: Manifest={...(requestHistory?{requestHistory}:{}),schemaVersion:(!snapshot&&raw.workflowRef!=='generic')?EXPLORATION_FORMAT_VERSION:TASK_FORMAT_VERSION,scope,runId:('run-'+randomUUID() as import('./task-scope.ts').RunId),workflowRef:workflow?.id ?? (raw.workflowRef==='generic'?'generic':'exploration'),goal:raw.goal,constraints:((raw.constraints ?? []) as string[]),criteria:((raw.criteria ?? []) as string[]),origins:[...origins],adapter:snapshot?.definition.adapter ?? 'generic',adapterVersion:1,
+       const manifest: Manifest={...(requestHistory?{requestHistory}:{}),...(direct?{directPage:direct.page}:{}),schemaVersion:direct?4:(!snapshot&&raw.workflowRef!=='generic')?EXPLORATION_FORMAT_VERSION:TASK_FORMAT_VERSION,scope,runId:('run-'+randomUUID() as import('./task-scope.ts').RunId),workflowRef:workflow?.id ?? (raw.workflowRef==='generic'?'generic':'exploration'),goal:raw.goal,constraints:((raw.constraints ?? []) as string[]),criteria:((raw.criteria ?? []) as string[]),origins:[...origins],adapter:snapshot?.definition.adapter ?? 'generic',adapterVersion:1,
         ...(snapshot?{definitionId:snapshot.definition.id,definitionDigest:snapshot.digest,definitionVersion:snapshot.definition.version}:{})}
       const dir=join(this.runtime,'tasks',taskId)
       const registry=join(this.runtime,'registry',hash(sessionId)+'.json')
@@ -280,6 +290,7 @@ tail: Promise<void>;
         await this.writeNew(join(dir,'proposal-start.json'),start)
         data.proposalStart=start
       }
+      if(direct&&!direct.admit())throw new TaskError('stale_observation','the original request or page changed before registration')
       await this.writeNew(registry,{schemaVersion:manifest.schemaVersion,sessionId,taskId,profileId:this.profileId})
       this.tasks.set(taskId,data);this.bindings.set(sessionId,taskId)
       return this.access(data)
@@ -478,6 +489,7 @@ tail: Promise<void>;
   beginAttempt(access: TaskAccess,action: string) : Promise<string> {
     return this.serial(async()=>{
       const data=this.openTask(access,true)
+      if(data.manifest.directPage)throw new TaskError('task_read_only','this task can only inspect its original page')
       if(data.waiting&&!['prepare_file','confirm_file'].includes(action))throw new TaskError('awaiting_user','this task awaits user input; inspect view=task, read safely, release the page or hand off')
       if(data.pendingWrite)throw new TaskError('task_busy','another write is pending in this task')
       const currentIntent=isExploration(data.manifest)?explorationState(data).currentIntent:undefined
@@ -495,7 +507,9 @@ tail: Promise<void>;
   }
   /** @param {TaskAccess} access - current owner. @returns {void} page mutations require no outstanding human dependency. */
   assertReady(access: TaskAccess) : void {
-    if(this.openTask(access,true).waiting)throw new TaskError('awaiting_user','this task awaits user input; inspect view=task, read safely, release the page or hand off')
+    const task=this.openTask(access,true)
+    if(task.manifest.directPage)throw new TaskError('task_read_only','this task can only inspect its original page')
+    if(task.waiting)throw new TaskError('awaiting_user','this task awaits user input; inspect view=task, read safely, release the page or hand off')
   }
   /** @param {TaskAccess} access - owner. @param {import('./task-wait.ts').UserWaitRequest} request - model declaration. @returns {Promise<import('./task-wait.ts').UserWait>} synchronized wait; identical repeats do not append. */
   declareWait(access: TaskAccess,request: unknown) : Promise<import('./task-wait.ts').UserWait> {
@@ -542,7 +556,7 @@ tail: Promise<void>;
   revise(access: TaskAccess,raw: unknown) : Promise<TaskAccess> {
     return this.serial(async()=>{
       const data=this.openTask(access)
-      if(data.readOnly)throw new TaskError('task_read_only','legacy task history cannot be revised; use a new Session')
+      if(data.readOnly||data.manifest.directPage)throw new TaskError('task_read_only','this task cannot be revised; use a new Session')
       if(!validTaskTransition(data.manifest,data.state,'revise'))throw new TaskError('task_write_blocked','this task has ended; start a new task in another Session')
       if(data.waiting)throw new TaskError('awaiting_user','resolve the current human dependency or hand off before revising')
       if(data.pendingWrite)throw new TaskError('task_busy','a write is pending; release the page and hand off before revising')
@@ -559,7 +573,7 @@ tail: Promise<void>;
   /** Recheck the originals after graph work if their files or the journal changed in flight. */
   private async projectionEvidence(access: TaskAccess, data: TaskData): Promise<()=>Promise<void>> {
     let current: (()=>Promise<boolean>)|undefined
-    if(data.manifest.schemaVersion===3)await this.refreshEvidence(access,verify=>{current=verify})
+    if(hasGoalLinks(data.manifest.schemaVersion))await this.refreshEvidence(access,verify=>{current=verify})
     return async()=>{if(!current||!await current())await this.refreshEvidence(access)}
   }
   /** @param {TaskAccess} access - capability. @param {number} budget - projection character limit. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<Record<string,unknown>>} current Host facts and optional derived graph. */
@@ -576,7 +590,7 @@ tail: Promise<void>;
     await verifyEvidence()
     if(derived&&!current()){derived=undefined;reason='stale_projection'}
     const view=taskView(data,budget,derived,reason,this.writable,derived?graphProjectionId(hash):undefined,this.graph?.cleanup(access.scope.taskId))
-    if(data.manifest.schemaVersion===3&&JSON.stringify(view).length>budget)throw new TaskError('invalid_request','increase the task view budget to include its required safety state')
+    if(hasGoalLinks(data.manifest.schemaVersion)&&JSON.stringify(view).length>budget)throw new TaskError('invalid_request','increase the task view budget to include its required safety state')
     return view
   }
   /** @param {TaskAccess} access - owner. @param {Record<string,unknown>} value - private original facts. @returns {Promise<string>} task-local evidence reference. */
@@ -655,7 +669,7 @@ tail: Promise<void>;
           for(const item of value.files){if(!validArtifact(item)||!item.path.startsWith('evidence/'+access.run.runId+'/')||files.has(item.role))throw new Error('task-evidence-file');files.set(item.role,await read(item,used))}
         }
         const proof:import('./task-criteria.ts').CheckedProof={value,files}
-        if(data.manifest.schemaVersion===3&&value.kind==='structured_check'){
+        if(hasGoalLinks(data.manifest.schemaVersion)&&value.kind==='structured_check'){
           proof.freshness=await this.currentAssertion(data,proof,ref=>read(ref,used))
         }
         checked.set(row.id,proof)
@@ -685,7 +699,7 @@ tail: Promise<void>;
     })
   }
   private updateGoalEvidence(data:TaskData){
-    if(data.manifest.schemaVersion===3){
+    if(hasGoalLinks(data.manifest.schemaVersion)){
       const state=explorationState(data)
       data.unverifiedGoals=[...state.nodes.values()].filter(n=>n.kind==='goal'&&n.state==='met'&&
         !proofAvailable(state,n.id,(id,refs)=>this.checkPassed(data,id,refs))).map(n=>n.id)
@@ -787,7 +801,7 @@ tail: Promise<void>;
   checkPassed(data:TaskData,id:string,evidenceRefs:string[]):boolean {
     const checked=data.checkedProofs?.get(id),v=checked?.value
     if(!v||!checked||v.kind!=='structured_check'||v.schemaVersion!==2||!validRunScope(v.run)||!sameRunScope(v.run,explorationRun(data))||!Array.isArray(v.sources)||!v.sources.length)return false
-    if(data.manifest.schemaVersion===3){
+    if(hasGoalLinks(data.manifest.schemaVersion)){
       const fresh=checked.freshness
       if(fresh?.status!=='passed'||canonical(fresh.compared)!==canonical(this.comparableSources(data,fresh.compared.map(source=>source.original))))return false
     }
@@ -846,7 +860,7 @@ tail: Promise<void>;
           data.checkedProofs=new Map(data.checkedProofs)
           if(available){
             const checked:import('./task-criteria.ts').CheckedProof={value:proof.value,files}
-            if(data.manifest.schemaVersion===3){
+            if(hasGoalLinks(data.manifest.schemaVersion)){
               const compared=this.comparableSources(data,assertionRefs(command.assertion))
               if(compared.every(pair=>pair.latest===pair.original)){
                 checked.freshness={status:evaluation.passed?'passed':'conflict',compared}
@@ -872,7 +886,7 @@ tail: Promise<void>;
           }else{data.checkedProofs.delete(checkRef);data.evidenceIssues=[...new Set([...(data.evidenceIssues??[]),checkRef])]}
         }
         if(checkRef){const available=data.checkedProofs?.get(checkRef);planned.result.status=available&&available.freshness?.status!=='unavailable'?this.checkPassed(data,checkRef,assertionRefs(command.assertion as import('./exploration-checks.ts').Assertion))?'passed':'failed':'unavailable';planned.result.ruleSource='agent';planned.result.evaluation=available?.value.evaluation??null
-          if(data.manifest.schemaVersion===3)planned.result.freshness=available?.freshness?.status??'unavailable'
+          if(hasGoalLinks(data.manifest.schemaVersion))planned.result.freshness=available?.freshness?.status??'unavailable'
         }
         if(planned.changes.completed){
           if(taskFacts(data).criteria.some(c=>c.source==='code_verified'&&c.status!=='passed'))throw new TaskError('invalid_request','required trusted conditions remain unverified')
@@ -999,7 +1013,7 @@ tail: Promise<void>;
       currentProjection=this.semanticProjection(data,access.run,value)
       if((offset>0&&!projectionId)||(projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','semantic detail changed; restart from zero')
     }
-    else if(asset)value=asset.kind==='evidence'?{...asset,data:{sha256:asset.data.sha256,bytes:asset.data.bytes,originalAvailable:data.checkedProofs?.has(asset.id)??false,...(data.manifest.schemaVersion===3?{freshness:data.checkedProofs?.get(asset.id)?.freshness??null}:{})}}:asset
+    else if(asset)value=asset.kind==='evidence'?{...asset,data:{sha256:asset.data.sha256,bytes:asset.data.bytes,originalAvailable:data.checkedProofs?.has(asset.id)??false,...(hasGoalLinks(data.manifest.schemaVersion)?{freshness:data.checkedProofs?.get(asset.id)?.freshness??null}:{})}}:asset
     else if(id==='exploration:guide'&&isExploration(data.manifest))value={text:EXPLORATION_GUIDE,source:'plugin_instructions'}
     else if(id==='waiting')value={current:data.state==='active'?data.waiting??null:null,history:data.events.filter(event=>['wait_requested','wait_input','wait_resolved'].includes(event.type)).map(event=>({sourceSeq:event.seq,type:event.type,...event.data}))}
     else if(criterion)value={id:criterion.id,kind:'criterion',source:criterion.source,data:criterion,proofRefs:criterion.status==='passed'&&facts.proofRef?[facts.proofRef]:[],traceRef:'graph:exploration'}
@@ -1010,7 +1024,7 @@ tail: Promise<void>;
       if((offset>0&&!projectionId)||(projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','coverage changed or identity is missing; restart detail at offset zero')
     }
     else if(id==='request:history')value=data.manifest.requestHistory??{source:null,versions:[]}
-    else if(id==='goal')value={...(data.manifest.schemaVersion===3?{constraintSources:constraintSources(data)}:{}),goal:data.manifest.goal,constraints:data.manifest.constraints,criteria:data.manifest.criteria,source:'user_declared'}
+    else if(id==='goal')value={...(hasGoalLinks(data.manifest.schemaVersion)?{constraintSources:constraintSources(data)}:{}),goal:data.manifest.goal,constraints:data.manifest.constraints,criteria:data.manifest.criteria,source:'user_declared'}
     else if(definitionName!==undefined)value={name:definitionName,text:data.snapshot!.files[definitionName],source:'definition_snapshot',digest:data.manifest.definitionDigest}
     else {
       const resource=id.startsWith('resource-')&&data.events.some(e=>e.type==='asset'&&validRunScope(e.data.run)&&eventResourceDescriptor(e,e.data.run).id===id)

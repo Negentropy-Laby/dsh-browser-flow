@@ -248,3 +248,5 @@ kernel communicate over graph RPC v2. Existing generation 1 and 2 task journals
 keep their original formats.
 
 New exploration tasks use generation 3. Use `list_goals` to link each direction to a current goal. Task views prioritize unresolved goals and recheck comparable evidence. See the [exploration contract](docs/exploration-contract.md).
+
+单一页面上的独立指令“核对当前页面”可直接开始只读核对。Host 保存原始消息引用，限定当时的页面与文档。上传、修改页面和多目标任务仍通过可编辑任务卡确认。工具结果的 `nextAction` 指示等待审阅、核对创建或继续当前任务。详见[任务流程](docs/workflow.md)。

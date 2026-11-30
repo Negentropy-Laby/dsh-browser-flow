@@ -1,3 +1,4 @@
+import {hasGoalLinks} from './task-scope.ts'
 /** Host safety facts plus optional Go projections. This module contains no graph algorithm. */
 import {isExploration,seedExploration,explorationState} from './task-exploration.ts'
 import { taskFacts, taskCoverage } from './task-facts.ts'
@@ -91,7 +92,7 @@ export function taskView(task: import('./task-store.ts').TaskData,budget: number
   const sources=task.events.slice(-8).map(event=>({seq:event.seq,hash:event.hash,type:event.type}))
   const waiting=task.state==='active'&&task.waiting?{id:task.waiting.id,kind:task.waiting.kind,owner:'user',source:'model_declared',reason:task.waiting.reason,resumeCondition:task.waiting.resumeCondition}:null
   const unknown=task.events.filter(event=>event.type==='receipt'&&event.data.outcome==='unknown_outcome').map(event=>event.data.attemptId)
-  const focus=task.manifest.schemaVersion===3?goalFocus(task,Math.floor(budget/2)):undefined
+  const focus=hasGoalLinks(task.manifest.schemaVersion)?goalFocus(task,Math.floor(budget/2)):undefined
   const active={...(focus?{goalFocus:focus}:{}),pageControl:task.liveDocumentToken?'bound':'unavailable',waiting,waitingRef:waiting?'waiting':null,taskId:scope.taskId,contextVersion:task.events.length,state,goal:task.manifest.goal.slice(0,1000),writeBlocked:!!task.readOnly||task.blocked||task.unhealthy||!writable,logHealthy:!task.unhealthy,businessVerdict:facts.verdict,sourceSeq:facts.sourceSeq,
     storage:{schemaVersion:task.manifest.schemaVersion??null,readOnly:!!task.readOnly,issue:task.storageIssue??null},evidenceIssues:task.evidenceIssues??[],unmetCriteria:facts.criteria.filter(row=>row.status!=='passed').map(row=>row.id),criteriaRef:'criteria',coverageRef:'coverage',coverage:((c)=>({total:c.total,verified:c.verified,unverified:c.unverified,ratio:c.ratio}))(taskCoverage(task,facts)),currentRun:task.manifest.runId,pendingAttempts:task.pendingWrite?[task.pendingWrite]:[],unknownOutcomes:unknown,sources,
     graph:{status:derived?'ready':'unavailable',reason,...(projectionId?{projectionId}:{}),...(cleanup?{cleanup}:{}),kernelVersion:'6'},complete:false}
@@ -100,7 +101,7 @@ export function taskView(task: import('./task-store.ts').TaskData,budget: number
   if(technical.assets!==undefined)technical.assets=pageAssets(technical.assets)
   if(selection.recentAssets!==undefined)selection.recentAssets=pageAssets(selection.recentAssets)
   const history=task.events.filter(event=>['waiting','wait_requested','wait_resolved'].includes(event.type)).slice(-4).map(event=>({sourceSeq:event.seq,type:event.type}))
-  const value={basic_law_index:{events:task.events.length,healthy:!task.unhealthy,recent:sources},procedural_law_index:{...procedural,goal:{text:task.manifest.goal,source:'user_declared'},constraints:task.manifest.constraints,...(task.manifest.schemaVersion===3?{constraintSources:constraintSources(task)}:{}),criteria:facts.criteria,waiting:waiting?[waiting]:[],historicalWaiting:history},technical_law_index:technical,knowledge_graph:graph,active_context:{...selection,...active,complete:!!derived&&selection.complete===true}}
+  const value={basic_law_index:{events:task.events.length,healthy:!task.unhealthy,recent:sources},procedural_law_index:{...procedural,goal:{text:task.manifest.goal,source:'user_declared'},constraints:task.manifest.constraints,...(hasGoalLinks(task.manifest.schemaVersion)?{constraintSources:constraintSources(task)}:{}),criteria:facts.criteria,waiting:waiting?[waiting]:[],historicalWaiting:history},technical_law_index:technical,knowledge_graph:graph,active_context:{...selection,...active,complete:!!derived&&selection.complete===true}}
   if(JSON.stringify(value).length<=budget)return value
   const compact={basic_law_index:{events:task.events.length,healthy:!task.unhealthy},procedural_law_index:{details:'goal',criteriaRef:'criteria'},technical_law_index:{details:'graph'},knowledge_graph:{details:'graph',views:graph.views,digestCount:graph.digestCount??0},active_context:{...active,goal:active.goal.slice(0,40),waiting:waiting?{...waiting,reason:waiting.reason.slice(0,80),resumeCondition:waiting.resumeCondition.slice(0,80)}:null,sources:[],unmetCriteria:active.unmetCriteria.slice(0,2),unmetCount:active.unmetCriteria.length,unknownOutcomes:unknown.slice(0,2),unknownCount:unknown.length,evidenceIssues:active.evidenceIssues.slice(0,2),evidenceIssueCount:active.evidenceIssues.length,truncated:true,complete:false}}
   if(focus){

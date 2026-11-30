@@ -59,3 +59,7 @@ The Host links a proposal to the single owner message recorded in the same Harne
 ### Task guidance
 
 Model tool successes expose `value.nextAction`. Task-related tool failures carry `nextAction` alongside the error. Panel polling uses the same actions. An unbound Session returns `propose_task`, a pending card `await_review`, and an uncertain creation `check_creation`. An active task starts at `read_task`, then returns `continue_task` after the Agent reads its overview. A human dependency returns `wait_user`. Manual or uncertain notification returns `continue_session` or `check_session` until that read. Terminal history returns `new_session`. A storage or unknown-write block returns `blocked` with its reason.
+
+### Direct read of the current document
+
+With one ordinary page in the Session, the standalone owner instruction “核对当前页面” (also “请核对当前页面”, “check the current page” or “inspect the current page”) can start a read-only exploration in the current turn. The Host uses the original message, pins the current guest, connection, document and origin, and records the same text as the completion condition. The Agent reads the task and gathers evidence. This path has no confirmation callback or continuation notification. Page writes, file grants and task revisions are refused, including after restart. Navigation or reconnection requires a new task to inspect the changed document. Other instructions, multiple candidates, missing message identity or extra proposed requirements follow the editable review flow.

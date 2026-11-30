@@ -2,7 +2,7 @@ import { isRecord as taskRecord } from './object.ts';
 /** The first explicit task storage generation; unversioned predecessors are read-only. */
 export declare const TASK_FORMAT_VERSION = 1;
 export declare const EXPLORATION_FORMAT_VERSION = 3;
-export declare const supportedTaskFormat: (v: unknown) => v is 2 | 1 | 3;
+export declare const supportedTaskFormat: (v: unknown) => v is 4 | 2 | 1 | 3;
 /** Generation 2 terminal history is absorbing; pending receipts can still settle. */
 export declare function validTaskTransition(manifest: import('./task-store.ts').Manifest, state: string, type: string): boolean;
 /** @param {unknown} value - JSON. @returns {value is Record<string, unknown>} object. */

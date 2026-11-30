@@ -1,6 +1,7 @@
 export type TaskScope = import("./task-scope.ts").TaskScope;
 export type RunScope = import("./task-scope.ts").RunScope;
 export type Manifest = {
+    directPage?: string;
     requestHistory?: import('./request-source.ts').RequestHistory;
     schemaVersion?: number;
     scope: TaskScope;
@@ -118,7 +119,10 @@ export declare class TaskStore {
     /** @template T @param {() => Promise<T>} operation - serialized mutation. @returns {Promise<T>} operation result. */
     serial<T>(operation: () => Promise<T>): Promise<T>;
     /** @param {string} sessionId - caller's verified Session. @param {unknown} raw - user task declaration. @returns {Promise<TaskAccess>} newly created task, permanently owned by this Session. */
-    create(sessionId: string, raw: unknown, proposalId?: string, requestHistory?: import('./request-source.ts').RequestHistory): Promise<TaskAccess>;
+    create(sessionId: string, raw: unknown, proposalId?: string, requestHistory?: import('./request-source.ts').RequestHistory, direct?: {
+        page: string;
+        admit: () => boolean;
+    }): Promise<TaskAccess>;
     /** Only the original creator may dispatch. Recovered confirmations only read these receipts. */
     deliverProposal(access: TaskAccess, notify: () => boolean): Promise<void>;
     /** Load receipt files solely for display and idempotent acknowledgement after restart. */

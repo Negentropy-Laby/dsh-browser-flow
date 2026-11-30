@@ -34,7 +34,7 @@ export function renderPanelView({h,ui,t,model:m,actions:a}:{h:ReactLike['createE
  const taskStateLabel=task?.state==='active'&&task.proposalDelivery&&task.proposalDelivery!=='running'?'taskCreated':known?.key??'stateUnknown'
  const unavailable=m.taskBinding==='unavailable',proposal=task?undefined:m.taskProposal
  const canProvide=!!task&&['active','awaiting_user'].includes(task.state)&&!task.writeBlocked&&!m.stopped
- const editable=!!task&&activeTaskState(task.state)&&!task.writeBlocked&&!m.stopped,stale=!!task&&!!m.editing&&!sameRunScope(m.editing,task.task)
+ const editable=!!task&&task.accessMode!=='current_document_read_only'&&activeTaskState(task.state)&&!task.writeBlocked&&!m.stopped,stale=!!task&&!!m.editing&&!sameRunScope(m.editing,task.task)
  const actionLabels:Record<string,string>={'task-create':'createTask','task-open':'openTask','task-revise':'reviseTask','task-cancel':'cancelTask','task-finish':'finishTask','task-resume':'resumeTask','prepare-file':'prepareFile','stop-task':'stopTask','proposal-edit':'editTask','proposal-save':'saveProposal','proposal-cancel-edit':'cancelEdit','proposal-check':'proposalCheck','proposal-confirm':'proposalConfirm','proposal-dismiss':'proposalDismiss'}
  const label=(key:string)=>m.pending===key?h('span',{className:'bf-status'},ui.dot('ongoing'),t('working')):t(actionLabels[key]??key)
  const action=(key:string,click:()=>void,disabled=false,primary=false)=>button({'data-browser-flow-action':key,onClick:click,disabled,'aria-busy':m.pending===key,variant:primary?'primary':'outline'},label(key))
