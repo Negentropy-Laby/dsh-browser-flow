@@ -65,23 +65,32 @@ graph availability do not establish business acceptance.
 
 ## Use a task
 
-1. Open the intended page in the Session's Sidebar Browser and log in yourself.
-2. In Browser Flow, enter the task goal, or select an
-   available local definition and workflow. Generic tasks need no origin list;
-   optional exact origins narrow the task scope. Each Session permanently owns
-   at most one task; use a new Session for new work.
-3. Ask the Agent to read `browser_observe(view:"task")`, then work from fresh page
-   observations. A page observation or `browser_find` automatically binds the
-   current page, or the sole eligible page when none is bound.
-4. With several eligible pages, the Agent uses `browser_tabs` and
-   `browser_observe(view:"page", pageId:"<returned-page-id>")`. Selecting a
-   target requires no user approval.
-5. Use **Stop task** to cancel, or end the task as a handoff. Disable the plugin
-   to stop the capability for the profile. `browser_release` only detaches the
-   current page; a later explicit page read can bind it again.
+With one available page, the standalone request “check the current page” (or “核对当前页面”) starts a read-only task for that document. A navigation or reconnection ends its page access. For uploads, page changes or additional requirements, use the review flow below. Tool results include `nextAction`, and the task overview links the original request and saved proposal versions.
 
-Without explicit origins, a generic task can use its own Session's HTTP(S)
-pages. Unmarked guests and other Sessions are never adopted by guesswork.
+1. Open the page in the Session's Sidebar Browser and log in if needed. In chat,
+   describe what you want the Agent to do and how you will know it is done.
+   For example, ask it to check the orders on the current page. The Agent can
+   use `browser_tabs` to identify the Session's pages before proposing a task.
+2. In Browser Flow, review the goal, completion criteria, text constraints and
+   optional exact origins. Leave origins empty to allow this Session's HTTP(S)
+   pages, or specify them to narrow the scope. Edit the card if needed, save
+   your changes and click **Confirm and start** on the version you reviewed.
+3. The Host saves the task and notifies the Agent in the same Session. The Agent
+   first reads `browser_observe(view:"task")`, then works from fresh observations.
+   A page read or `browser_find` binds an eligible page. If several pages match,
+   the Agent selects a returned `pageId` with `browser_observe(view:"page", pageId:"<returned-page-id>")`.
+4. If the creation result is unclear, use **Check creation result** on the card.
+   If the task already exists and the notification result is unclear, check the
+   conversation before asking the Agent to continue.
+
+You can also use the panel to create a task manually, select a local definition
+and workflow, or open the Session's existing task. For a manually created
+task, ask the Agent to read its task and continue. Each Session owns at most
+one task. Start a new Session for a new task.
+
+Use **Stop task** to cancel, or end the task as a handoff. Disabling the plugin
+stops browser capability for the profile. `browser_release` detaches the current
+page. A later explicit page read can bind it again.
 
 New generic tasks use **ARTEX-style goals, intents, facts and goal proofs**. One Agent alternates planner and worker phases, discovers site behavior from current observations and persists task-local knowledge. Host and Client validate authority, originals and source-backed assertions; business interpretation remains Agent-authored. All mandatory goals proved automatically completes the task and withdraws control. Old definition tasks keep their original workflows.
 See the [workflow standard](docs/workflow.md) and [local task guide](docs/local-tasks.md).
@@ -90,12 +99,13 @@ Task definitions, business instructions, input files, local configuration and
 detailed receipts belong in the private task store. This repository supplies
 infrastructure and trusted validators, without a bundled local task or an
 automatic website business state machine. Missing definitions do not prevent
-the plugin and its six tools from loading.
+the plugin and its seven tools from loading.
 
 ## Tools
 
 | Tool | Purpose |
 |---|---|
+| `browser_task_propose` | Offer a goal, completion criteria, constraints and optional origins for review in the panel. The Host creates the task from the stored proposal. |
 | `browser_tabs` | List this Session's pages with `pageId`, redacted addresses and current binding state |
 | `browser_observe` | Read pages, regions, tables, selected files, task knowledge or scoped legacy views; select a page with `pageId` on a page observation |
 | `browser_find` | Bind a page when needed and locate by visible text, explicit attribute or ARIA role; refuse ambiguity |
@@ -144,7 +154,10 @@ Trusted adapters add explicit restrictions and evidence-based predicates.
 Generic tasks do not inherit a site's endpoints or success validator. File
 selection and confirmation remain explicit task input, separate from capability
 activation. File tools accept an opaque, user-confirmed grant rather than a disk
-path. A permitted selection is one attempt; uncertainty never triggers a retry.
+path. Browser Flow dispatches each confirmed selection once. If the connection
+closes before the server responds, the browser can resend the HTTP upload.
+Sites that need a single stored result should recognize a repeated upload by
+an operation ID and return the receipt already recorded for it.
 
 ## Privacy
 
@@ -176,6 +189,8 @@ fail validation rather than silently falling back.
 | `pollWaitMs` | 20000 | Retained legacy setting; current Client polling uses a 700 ms interval |
 | `connectionIdleMs` | 60000 | Idle connection expiry |
 | `importWindowMs` | 25000 | Supported passive import observation window |
+| `taskProposalTtlMs` | 600000 | In-memory Agent proposal lifetime; 10000–3600000 |
+| `taskProposalLimit` | 128 | Maximum retained proposals/results; 1–512 |
 | `localTasksDir` | empty | Private task root; defaults to `profileContext.home/browser-flow/tasks` |
 
 Configure local absolute directories in your private profile, never in committed
@@ -196,10 +211,10 @@ dependencies. Harness integration tests report skips when their optional artifac
 are unavailable. Automated checks
 and synthetic fixtures do not establish logged-in website or business acceptance.
 
-See the repository's [qualification records](https://github.com/Negentropy-Laby/dsh-browser-flow/tree/master/docs/qualification)
-for historical candidate-bound results; they do not qualify protocol v5. The [bounded evidence qualification](https://github.com/Negentropy-Laby/dsh-browser-flow/blob/b55dd017c2ef7217606688d2c15078e17eb29ecc/docs/qualification/bounded-evidence.md)
-retains the preceding repair results. Website and business acceptance remain
-separate.
+[PR #6](https://github.com/Negentropy-Laby/dsh-browser-flow/pull/6) records the
+protocol v5 candidate's Windows Desktop, Host and read-only workbench checks.
+Earlier results are available in the [qualification records](https://github.com/Negentropy-Laby/dsh-browser-flow/tree/master/docs/qualification)
+and the [bounded evidence qualification](https://github.com/Negentropy-Laby/dsh-browser-flow/blob/b55dd017c2ef7217606688d2c15078e17eb29ecc/docs/qualification/bounded-evidence.md).
 
 See [testing](https://github.com/Negentropy-Laby/dsh-browser-flow/blob/master/docs/testing.md) for explicit Host artifact inputs and local-only
 receipts. The package whitelist distributes compiled code, required declarations, user
@@ -229,7 +244,9 @@ helper; installed profiles need no Go toolchain. Graph details support complete,
 projection-bound continuation; see [graph limits and failure handling](docs/graph-kernel.md).
 Source builds use Go 1.26.5 and
 `npm run build`, which emits the Host, Client and native artifacts. See the
-[upgrade guide](docs/upgrade-v5.md) before reloading. Protocol v5 retains kernel
-v5, RPC v2 and existing journal generations without migrating or replaying history.
+[upgrade guide](docs/upgrade-v5.md) before reloading. Reload the protocol v5
+Host and Client together with the packaged Go graph kernel v6. The Host and
+kernel communicate over graph RPC v2. Existing generation 1 and 2 task journals
+keep their original formats.
 
-New exploration tasks use generation 3. Use `list_goals` to link each direction to a current goal. Task views prioritize unresolved goals and recheck comparable evidence. See the [exploration contract](docs/exploration-contract.md).
+Reviewed exploration tasks use generation 3. Direct current-document inspections use generation 4. Use `list_goals` to link each direction to a current goal. Task views prioritize unresolved goals and recheck comparable evidence. See the [exploration contract](docs/exploration-contract.md).

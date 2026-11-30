@@ -1,3 +1,4 @@
+export { validOrigins } from './task-spec.ts';
 export type Workflow = {
     id: string;
     skill: string;
@@ -41,8 +42,6 @@ export type Profile = {
 };
 /** @param {unknown} value - identifier. @returns {value is string} bounded portable identifier. */
 export declare const localId: (value: unknown) => value is string;
-/** Exact task-scope origins. Only definition-free generic tasks may omit this restriction. */
-export declare function validOrigins(value: unknown, allowEmpty?: boolean): value is string[];
 /** @param {unknown} raw - durable declaration. @returns {Definition} validated local data, never executable modules. */
 export declare function validateDefinition(raw: unknown): Definition;
 /** @param {string} configured - absolute config or empty. @param {Profile | undefined} profile - actual dsh profile. @returns {string | undefined} root independent of CWD and package location. */

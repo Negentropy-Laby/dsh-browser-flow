@@ -1,3 +1,4 @@
+import {hasGoalLinks} from './task-scope.ts'
 import {isRecord as object} from './object.ts'
 /** ARTEX-compatible task semantics. Host facts, never graph output, drive transitions. */
 import { randomUUID } from 'node:crypto'
@@ -26,7 +27,7 @@ export class ExplorationError extends Error {
 export {object}
 const text=(v:unknown,max=2000):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max
 const refs=(v:unknown,max:number=LIMIT.refs):v is string[]=>Array.isArray(v)&&v.length<=max&&v.every(x=>text(x,200))&&new Set(v).size===v.length
-export const isExploration=(m:Manifest)=>(m.schemaVersion===2||m.schemaVersion===3)&&m.adapter==='generic'&&m.workflowRef==='exploration'
+export const isExploration=(m:Manifest)=>(m.schemaVersion===2||hasGoalLinks(m.schemaVersion))&&m.adapter==='generic'&&m.workflowRef==='exploration'
 export const explorationRun=(task:TaskData)=>({...task.manifest.scope,runId:task.manifest.runId,workflowRef:task.manifest.workflowRef})
 export function canonical(value:unknown):string {
   return JSON.stringify(value,(_k,v)=>object(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)
@@ -135,7 +136,7 @@ export function validExplorationEvent(row:Record<string,unknown>,generation=2):b
   if(c.completed===true&&row.command.op!=='prove_goal')return false
   if(Object.keys(c).some(k=>!['nodes','edges','updates','round','completed'].includes(k))||!Array.isArray(c.nodes)||!Array.isArray(c.edges)||!Array.isArray(c.updates)||c.nodes.length>LIMIT.nodes||c.edges.length>LIMIT.edges||c.updates.length>33||typeof c.round!=='boolean'||typeof c.completed!=='boolean')return false
   if(!c.nodes.every(n=>object(n)&&Object.keys(n).every(k=>['id','kind','source','state','data','asset_ids'].includes(k))&&text(n.id,200)&&['goal','intent','fact','hint'].includes(String(n.kind))&&n.source==='agent'&&text(n.state,30)&&object(n.data)&&refs(n.asset_ids)))return false
-  if(!c.edges.every(e=>object(e)&&Object.keys(e).every(k=>['id','from','to','relation'].includes(k))&&text(e.id,200)&&text(e.from,200)&&text(e.to,200)&&['spawns','derived_from','yields','proves','observed_on','validated_by',...(generation===3?['serves_goal']:[])].includes(String(e.relation))))return false
+  if(!c.edges.every(e=>object(e)&&Object.keys(e).every(k=>['id','from','to','relation'].includes(k))&&text(e.id,200)&&text(e.from,200)&&text(e.to,200)&&['spawns','derived_from','yields','proves','observed_on','validated_by',...(hasGoalLinks(generation)?['serves_goal']:[])].includes(String(e.relation))))return false
   if(!c.updates.every(u=>object(u)&&Object.keys(u).every(k=>['id','state'].includes(k))&&text(u.id,200)&&['running','done','blocked','exhausted','stopped','met'].includes(String(u.state))))return false
   if(row.command.op!=='add_intent'&&c.edges.some(edge=>edge.relation==='serves_goal'))return false
   if(row.command.op==='add_intent'){
@@ -145,7 +146,7 @@ export function validExplorationEvent(row:Record<string,unknown>,generation=2):b
       if(!object(item)||c.nodes[index].kind!=='intent')return false
       const n=c.nodes[index]
       const links=c.edges.filter(e=>e.relation==='serves_goal'&&e.from===n.id).map(e=>e.to)
-      if(generation===3&&(!refs(item.goal_ids)||!item.goal_ids.length||canonical(links)!==canonical(item.goal_ids)))return false
+      if(hasGoalLinks(generation)&&(!refs(item.goal_ids)||!item.goal_ids.length||canonical(links)!==canonical(item.goal_ids)))return false
       if(generation===2&&item.goal_ids!==undefined)return false
     }
   }
@@ -203,7 +204,7 @@ export function planExploration(task:TaskData,command:Record<string,unknown>,che
       const parents=item.parent_ids??[];if(!refs(parents))fail('parent_ids must be fact references')
       for(const id of parents)one(id,'fact')
       const goals=item.goal_ids
-      if(task.manifest.schemaVersion===3){
+      if(hasGoalLinks(task.manifest.schemaVersion)){
         if(!refs(goals)||!goals.length)fail('provide 1 to 32 distinct goal_ids from list_goals for each direction')
         for(const goal of goals)one(goal,'goal')
       }else if(goals!==undefined)fail('generation 2 directions do not accept goal_ids')
@@ -260,8 +261,8 @@ export function proofAvailable(state:ExplorationState,goalId:string,check:(id:st
 export function explorationNodeView(n:ExplorationNode,state:ExplorationState,check:(id:string,refs:string[])=>boolean,compact=false) {
   const summary=String(n.data.summary??n.data.text??''),data=compact?{summary:summary.slice(0,240),...(n.kind==='goal'?{text:summary.slice(0,240)}:{}),...(typeof n.data.confidence==='string'?{confidence:n.data.confidence}:{}),...(typeof n.data.priority==='number'?{priority:n.data.priority}:{})}:n.data
   const verified=n.kind==='goal'&&n.state==='met'&&proofAvailable(state,n.id,check)
-  const effective=state.generation===3&&n.kind==='goal'&&n.state==='met'&&!verified?'open':n.state
-  return {...n,state:effective,...(state.generation===3&&n.kind==='goal'?{recordedState:n.state}:{}),data,...(n.kind==='intent'?{goal_ids:state.edges.filter(e=>e.from===n.id&&e.relation==='serves_goal').map(e=>e.to)}:{}),summary:compact?summary.slice(0,160):summary,...(n.kind==='goal'?{text:compact?summary.slice(0,160):summary,proofSource:n.state==='met'?'agent':null,evidenceVerification:n.state==='met'?verified?'host_checked':'unavailable':null}:{}),...(compact?{details:n.id}:{})}
+  const effective=hasGoalLinks(state.generation)&&n.kind==='goal'&&n.state==='met'&&!verified?'open':n.state
+  return {...n,state:effective,...(hasGoalLinks(state.generation)&&n.kind==='goal'?{recordedState:n.state}:{}),data,...(n.kind==='intent'?{goal_ids:state.edges.filter(e=>e.from===n.id&&e.relation==='serves_goal').map(e=>e.to)}:{}),summary:compact?summary.slice(0,160):summary,...(n.kind==='goal'?{text:compact?summary.slice(0,160):summary,proofSource:n.state==='met'?'agent':null,evidenceVerification:n.state==='met'?verified?'host_checked':'unavailable':null}:{}),...(compact?{details:n.id}:{})}
 }
 export function explorationOverview(task:TaskData,state=explorationState(task),resources=currentResources(task),check:(id:string,refs:string[])=>boolean=()=>false) {
   const goals:ExplorationNode[]=[],facts:ExplorationNode[]=[],hints:ExplorationNode[]=[],open:ExplorationNode[]=[],running:ExplorationNode[]=[],done:ExplorationNode[]=[]
@@ -275,7 +276,7 @@ export function explorationOverview(task:TaskData,state=explorationState(task),r
   const denominator=explorable.length,count=explorable.filter(r=>[...anchors.get(r.id)!].some(id=>factIds.has(id))).length
   const compact=(n:ExplorationNode)=>explorationNodeView(n,state,check,true)
   return {phase:state.phase,currentIntent:state.currentIntent?.id??null,round:state.round,originRef:originId(task.manifest),
-    goals:goals.slice(0,8).map(compact),goals_total:goals.length,goals_unmet:goals.filter(n=>n.state!=='met'||(state.generation===3&&!proofAvailable(state,n.id,check))).length,goals_details:{op:'list_goals'},
+    goals:goals.slice(0,8).map(compact),goals_total:goals.length,goals_unmet:goals.filter(n=>n.state!=='met'||(hasGoalLinks(state.generation)&&!proofAvailable(state,n.id,check))).length,goals_details:{op:'list_goals'},
     hints:hints.slice(-8).map(compact),open_intents:open.sort((a,b)=>Number(b.data.priority)-Number(a.data.priority)).slice(0,8).map(compact),running_intents:running.map(compact),recent_done_intents:done.slice(-8).map(compact),recent_facts:facts.slice(-8).map(compact),facts_total:facts.length,
     assetCoverage:{denominator,tested:count,pct:denominator?count/denominator:null,note:'Known task resources anchored by facts; not business success or all website functions.'},
     verification:'last_checked; use explicit task reads to revalidate originals',details:'graph:exploration'}

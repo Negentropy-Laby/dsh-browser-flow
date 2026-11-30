@@ -1,3 +1,4 @@
+import type {ProposalSpec} from './task-spec.ts'
 import {isRecord} from './object.ts'
 import {operationFileMode} from './file-mode.ts'
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -46,6 +47,18 @@ export interface ResultEnvelope {
   error?: Record<string, unknown> & { code?: unknown; message?: string }
 }
 
+/** A bounded Agent proposal rendered to the user before any task exists. */
+export interface TaskProposalView extends ProposalSpec {
+  nextAction?:import('./task-guidance.ts').NextAction
+  proposalId: string
+  expiresAt: string
+  state: 'pending' | 'confirming' | 'failed'
+  error?: { code: string; message: string }
+}
+
+/** Read-only binding outcome used by the panel and proposal tool. */
+export type TaskBindingState = 'absent' | 'bound' | 'unavailable'
+
 /**
  * Wire vocabulary and boundary validation shared by the Host half and the
  * Client bundle.
@@ -89,6 +102,10 @@ export const ERROR_CODES = Object.freeze([
   'task_storage_failed',
   'task_bound',
   'task_busy',
+  'proposal_pending',
+  'proposal_expired',
+  'proposal_limit',
+  'proposal_busy',
   'definition_unavailable',
   'no_live_agent',
   'agent_mismatch',

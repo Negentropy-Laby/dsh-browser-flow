@@ -50,10 +50,10 @@ it('reconstructs compressed views after a worker restart and refuses old digest 
  await assert.rejects(store.detail(present(a),expectString(ref),0,50000),/expired|unavailable/)
  assert.equal(store.openTask(present(a)).events.length,21)
 })
-it('loads all six tools and seven routes without a subprocess service or local definitions',async t=>{
+it('loads all seven tools and seven routes without a subprocess service or local definitions',async t=>{
  const env=await taskHost(t);delete env.ctx.subprocess;await env.service.graph.close()
  const graph=new GraphWorkers(env.service.config)
- assert.equal(env.service.tools.size,6);assert.equal(env.routes.size,7)
+ assert.equal(env.service.tools.size,7);assert.equal(env.routes.size,7)
  await env.task('a')
  const access=env.service.tasks.current('session-a'),safe=graphInput(env.service.tasks.openTask(present(access)),env.service.config)
  await assert.rejects(graph.project(safe,8000,()=>true),/subprocess_unavailable/)

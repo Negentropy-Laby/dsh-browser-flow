@@ -1,6 +1,6 @@
 # Graph kernel
 
-Current runtime: Browser Flow v5, RPC v2, kernel v6; generation 1 is preserved and new exploration uses generation 3.
+Current runtime: Browser Flow v5, RPC v2, kernel v6; generation 1 is preserved and reviewed exploration uses generation 3 and direct read-only inspections use generation 4.
 
 Host task journals, ownership, evidence validation, waits and unknown-write
 blocking remain authoritative. A derived graph cannot grant control, validate a
@@ -55,7 +55,8 @@ The test-only process provider and host-platform helper are not runtime fallback
 Only `browser_observe` with `view: "task"` requests a graph. Panel polls carry
 Host state without waiting for graph computation, so queued page command budgets
 are not consumed by an unrelated graph read. Existing task detail references
-also serve graph and digest details. There is no seventh tool or new route.
+also serve graph and digest details. The seventh model tool,
+`browser_task_propose`, prepares task proposals for user review.
 
 The Host verifies every returned reference against the sanitized input and
 replaces criteria, waits, bindings, log health and business verdicts with
@@ -243,7 +244,7 @@ Host and Client require Browser Flow protocol 5; the native manifest and worker
 handshake require kernel version 6 and RPC 2. Framed RPC 2 and `structural-v1` cold rules remain
 unchanged. Older workers and continuation identities are refused. Generation 1
 keeps its original journal bytes and operation-based semantics; new exploration
-tasks use generation 3, semantic goals/intents/facts/hints and planning rounds.
+tasks use generation 3 (generation 4 for direct inspections), semantic goals/intents/facts/hints and planning rounds.
 Unversioned/damaged histories keep their read-only behavior and do not start
 derived workers; healthy generation-1 records retain their capabilities.
 See [the v5 upgrade guide](upgrade-v5.md) for the paired rollout and compatibility

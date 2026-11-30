@@ -3,6 +3,7 @@ export type { ToolExec } from './index.ts'
 /** Tools forward opaque result objects; each owning service retains its richer result type. */
 export type ToolService = Pick<BrowserFlowService,'resolveCaller'> & Partial<Pick<BrowserFlowService,'annotate'>> & {
  listTabs(...args:Parameters<BrowserFlowService['listTabs']>):import('./protocol.ts').Result<object>
+ proposeTask(...args:Parameters<BrowserFlowService['proposeTask']>):ReturnType<BrowserFlowService['proposeTask']>
  observe(...args:Parameters<BrowserFlowService['observe']>):Promise<import('./protocol.ts').Result<object>>
  find(...args:Parameters<BrowserFlowService['find']>):Promise<import('./protocol.ts').Result<object>>
  act(...args:Parameters<BrowserFlowService['act']>):Promise<import('./protocol.ts').Result<object>>
@@ -13,7 +14,7 @@ export type ToolService = Pick<BrowserFlowService,'resolveCaller'> & Partial<Pic
 export type ToolDefinition = ReturnType<typeof createTools>[number]
 
 /**
- * The six model-facing tools.
+ * The seven model-facing tools.
  *
  * Each tool is a thin, total adapter: it validates the model's arguments at the
  * JSON boundary, resolves the caller's live Agent and its control lease through
@@ -61,6 +62,7 @@ export function createTools(service: ToolService, config: import('./config.ts').
     actTool(service),
     waitTool(service, config),
     releaseTool(service),
+    proposeTaskTool(service),
   ]
   return definitions.map(definition=>{
     const execute=definition.execute
@@ -68,7 +70,7 @@ export function createTools(service: ToolService, config: import('./config.ts').
       const result=await execute(args,exec)
       if(!service.annotate)return result
       const caller=service.resolveCaller(exec)
-      return caller.ok && service.annotate ? service.annotate(caller.value,result) : result
+      return caller.ok ? service.annotate(caller.value,result) : {...caller,nextAction:'blocked' as const,reason:caller.error.code}
     }}
   })
 }
@@ -313,6 +315,36 @@ function waitTool(service: ToolService, config: import('./config.ts').BrowserFlo
         documentToken, elementRef, condition, timeoutMs,
         ...(args.text === undefined ? {} : { text: args.text }),
       }, exec.signal)
+    },
+  }
+}
+
+/** @param {ToolService} service - Host service. @returns {object} `browser_task_propose`. */
+function proposeTaskTool(service: ToolService) {
+  return {
+    name: 'browser_task_propose',
+    description: 'For an explicit read-only “check the current page” request, first read browser_observe(view=task). Otherwise offer a task in Browser Flow. The panel shows the goal, completion criteria and constraints for confirmation. For the current page, omit origins or discover candidates with browser_tabs. '
+      + 'Follow nextAction. On await_review, stop until the user reviews the card. '+LOG_NOTICE,
+    parameters: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', minLength: 1, maxLength: 2000, description: 'The task goal shown verbatim to the user.' },
+        criteria: {type:'array',maxItems:32,items:{type:'string',minLength:1,maxLength:1000},description:'User requirements that must each be supported by evidence.'},
+        constraints: {type:'array',maxItems:32,items:{type:'string',minLength:1,maxLength:1000},description:'User constraints to retain in the task.'},
+        origins: {
+          type: 'array', maxItems: 16, uniqueItems: true,
+          items: { type: 'string', maxLength: 512 },
+          description: 'Optional scope of exact HTTP(S) origins, without path, query, credentials or wildcards.',
+        },
+      },
+      required: ['goal'],
+      additionalProperties: false,
+    },
+    output: outputOf('browser_task_propose'),
+    async execute(args: Record<string, unknown>, exec: ToolExec) {
+      const resolved = service.resolveCaller(exec)
+      if (!resolved.ok) return resolved
+      return service.proposeTask(resolved.value, args, exec.signal)
     },
   }
 }

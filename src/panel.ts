@@ -3,7 +3,7 @@ import type {PanelUi,PanelElementType} from './panel-ui.ts'
 import type {RunScope} from './task-scope.ts'
 import {sameRunScope} from './task-scope.ts'
 import {renderPanelView} from './panel-view.ts'
-import type {TaskForm,FileForm,TaskOperation} from './panel-view.ts'
+import type {TaskForm,FileForm,TaskOperation,ProposalDraft,ProposalAction} from './panel-view.ts'
 import {isFilePreview} from './client-wire.ts'
 import type {FilePreview,PanelError} from './client-wire.ts'
 import type {BrowserRuntime} from './client-runtime.ts'
@@ -26,6 +26,9 @@ export const COPY: {
     en: Record<string, string>;
 } = Object.freeze({
   zh: {
+    stateProposal:'待确认', stateUnavailable:'无法读取任务绑定',
+    taskBindingUnavailable:'无法读取本会话的任务绑定；请修复任务存储后重新打开面板，不能当作未绑定处理。',
+    taskCreated:'任务已创建',delivery_unknown:'任务已创建；请在会话核对通知结果。',delivery_manual:'任务已创建，请返回会话继续。',delivery_notified:'任务已创建，已通知 Agent。',delivery_running:'Agent 正在执行此任务。',proposalChanged:'提案已变更，请核对当前版本。',proposalCriteria:'完成条件',proposalConstraints:'任务限制（文本提示）',sessionPages:'本会话的普通网页',saveProposal:'保存修改',addItem:'添加一项',removeItem:'移除',proposalCheck:'核对创建结果', proposalTitle:'Agent 提议的任务', proposalNotice:'请核对任务目标、范围和完成条件。', proposalConfirmingNotice:'正在确认创建结果；请等待面板刷新或核对本会话任务。', proposalFailedNotice:'任务创建失败；请核对本会话任务，不会自动重试。', proposalGoal:'目标', proposalOrigins:'允许的源站', proposalExpires:'有效期至', proposalConfirm:'确认并开始', proposalDismiss:'忽略', proposalConfirming:'正在创建…', proposalFailed:'创建失败，请核对本会话任务；不会自动重试。', proposalResultPending:'创建结果待确认；请等待面板刷新或核对本会话任务。', proposalExpired:'提案已过期，请让 Agent 重新提交。',
     "stateActive":"进行中","stateReadOnly":"只读记录","stateBlocked":"写操作已阻断","stateCancelled":"已取消","stateCompleted":"目标已达成（Agent 判断）","stateHandedOff":"已交接","stateUnknown":"无法识别的状态","stateUnbound":"未绑定","pageAvailable":"可用页面","pageBound":"当前执行页面","pagesTitle":"会话页面","pageTarget":"页面详情","pageAddress":"完整地址","agentUnavailable":"暂无 Agent","taskActions":"任务操作","editTask":"编辑目标与范围","cancelEdit":"取消编辑","reloadDraft":"重新加载当前任务","draftChanged":"任务范围已变化。请重新加载当前任务后编辑。","operationFailed":"操作未完成。请查看下方诊断详情，并核对当前连接和任务状态。","unknownStateHint":"无法识别任务状态，请配套重载 Host 和 Client。当前仅允许安全读取、停止和交接。","working":"处理中…","fileReview":"请确认文件摘要","fileSize":"文件大小","fileRows":"解析数据行数","fileDigest":"SHA-256","detailsTitle":"详情与诊断","taskId":"任务标识","taskScope":"范围版本","goalRequired":"请填写任务目标。","originsRequired":"请填写完整的 HTTP(S) 源站，以逗号分隔；不包含路径。","definitionRequired":"此本地定义不可用，请重新选择。","workflowRequired":"请为所选定义选择有效的操作说明。",
     resumeTask:'核对新输入并继续', userInput:'新提供的人工输入', waitingUser:'等待用户', taskReadOnly:'旧任务记录只读；请使用新会话开始新任务。',
     taskTitle:'当前任务', taskGoal:'目标', taskOrigins:'任务源站范围（可选，以逗号分隔）', taskDefinition:'本地任务定义', taskGeneric:'通用任务', taskWorkflow:'操作说明', createTask:'创建并绑定任务', openTask:'打开本会话任务', reviseTask:'修订目标与范围', cancelTask:'取消任务', finishTask:'结束并人工交接', invalidReply: 'Host 响应无效，请配套重载 Host 和 Client',
@@ -55,6 +58,9 @@ export const COPY: {
     agentInstance: 'Agent 实例',
   },
   en: {
+    stateProposal:'Awaiting confirmation', stateUnavailable:'Task binding unavailable',
+    taskBindingUnavailable:'The task binding could not be read. Repair task storage and reopen the panel; do not treat this as unbound.',
+    taskCreated:'Task created',delivery_unknown:'Task created. Check the notification in the session.',delivery_manual:'Task created. Continue in the session.',delivery_notified:'Task created. Agent notified.',delivery_running:'The Agent is working on this task.',proposalChanged:'The proposal changed. Review the current version.',proposalCriteria:'Completion criteria',proposalConstraints:'Task constraints (instructions)',sessionPages:'Ordinary pages in this session',saveProposal:'Save changes',addItem:'Add item',removeItem:'Remove',proposalCheck:'Check creation result', proposalTitle:'Agent-proposed task', proposalNotice:'Review the goal, scope and completion criteria.', proposalConfirmingNotice:'The creation result is pending. Wait for the next refresh or check this session’s task.', proposalFailedNotice:'Task creation failed. Check this session’s task; it will not retry automatically.', proposalGoal:'Goal', proposalOrigins:'Allowed origins', proposalExpires:'Valid until', proposalConfirm:'Confirm and start', proposalDismiss:'Dismiss', proposalConfirming:'Creating…', proposalFailed:'Task creation failed. Check this session’s task; it will not retry automatically.', proposalResultPending:'The creation result is pending. Wait for the next refresh or check this session’s task.', proposalExpired:'This proposal expired. Ask the Agent to submit it again.',
     "stateActive":"In progress","stateReadOnly":"Read-only history","stateBlocked":"Writes blocked","stateCancelled":"Cancelled","stateCompleted":"Goals met (Agent assessment)","stateHandedOff":"Handed off","stateUnknown":"Unrecognized state","stateUnbound":"Not bound","pageAvailable":"Available","pageBound":"Current page","pagesTitle":"Session pages","pageTarget":"Page details","pageAddress":"Full address","agentUnavailable":"No Agent","taskActions":"Task actions","editTask":"Edit goal and scope","cancelEdit":"Cancel editing","reloadDraft":"Reload current task","draftChanged":"The task scope changed. Reload the current task before editing.","operationFailed":"The operation did not complete. Review the diagnostics below and check the connection and task state.","unknownStateHint":"Unrecognized task state. Reload the paired Host and Client. Only safe reads, stopping and handoff remain available.","working":"Working\u2026","fileReview":"Confirm the file summary","fileSize":"File size","fileRows":"Parsed data rows","fileDigest":"SHA-256","detailsTitle":"Details and diagnostics","taskId":"Task ID","taskScope":"Scope revision","goalRequired":"Enter a task goal.","originsRequired":"Enter full HTTP(S) origins separated by commas, without paths.","definitionRequired":"This local definition is unavailable. Select it again.","workflowRequired":"Select valid instructions for this definition.",
     resumeTask:'Check new input and resume', userInput:'New user input', waitingUser:'Awaiting user', taskReadOnly:'Legacy history is read-only; start new work in a new Session.',
     taskTitle:'Current task', taskGoal:'Goal', taskOrigins:'Task site scope (optional, comma separated)', taskDefinition:'Local definition', taskGeneric:'Generic task', taskWorkflow:'Instructions', createTask:'Create and bind task', openTask:'Open this session’s task', reviseTask:'Revise goal and scope', cancelTask:'Cancel task', finishTask:'End and hand off', invalidReply:'Host response is invalid; reload the paired Host and Client', taskMissing:'Create or open this Session’s task. The plugin discovers its Browser pages automatically.', taskBlocked:'Unknown write or unavailable log: only read, stop and hand off.',
@@ -92,6 +98,7 @@ export function createPanel({React,t,ui,runtime}:{React:ReactLike;t:(key:string)
   const sessionId=props.sessionId
   if(typeof props.useTabInfo==='function')props.useTabInfo()
   const [snapshot,setSnapshot]=React.useState(()=>runtime.snapshot(sessionId))
+  const [proposalDraft,setProposalDraft]=React.useState<ProposalDraft|undefined>(undefined)
   const [taskForm,setTaskForm]=React.useState<TaskForm>({goal:'',origins:'',definitionId:'',workflowRef:''})
   const [fileForm,setFileForm]=React.useState<FileForm>({path:'',kind:'add',unitId:'',legalIdentity:'',firstRow:'2',lastRow:'2'})
   const [filePreview,setFilePreview]=React.useState<FilePreview|undefined>(undefined)
@@ -109,7 +116,7 @@ export function createPanel({React,t,ui,runtime}:{React:ReactLike;t:(key:string)
    return ()=>{mounted.current=false;uiGeneration.current+=1;unsubscribe()}
   },[runtime,sessionId])
   React.useEffect(()=>{
-   setUiOwner(sessionId);setTaskForm({goal:'',origins:'',definitionId:'',workflowRef:''});setFileForm({path:'',kind:'add',unitId:'',legalIdentity:'',firstRow:'2',lastRow:'2'})
+   setUiOwner(sessionId);setProposalDraft(undefined);setTaskForm({goal:'',origins:'',definitionId:'',workflowRef:''});setFileForm({path:'',kind:'add',unitId:'',legalIdentity:'',firstRow:'2',lastRow:'2'})
    setEditing(undefined);setMoreOpen(false);setDetailsOpen(false);setPageDetails([]);setFieldErrors({});setOperationError(undefined);setPendingAction(undefined);setFilePreview(undefined);setUserInput('');fileBinding.current=undefined
   },[sessionId])
   const bindingIdentity=()=>{
@@ -160,6 +167,24 @@ export function createPanel({React,t,ui,runtime}:{React:ReactLike;t:(key:string)
    }catch{if(current(owner))setOperationError({code:'connection_lost',message:t('disconnected')})}
    finally{finish(token,owner)}
   }
+  const proposalOperation=async(operation:ProposalAction,expectedId:string)=>{
+   const proposal=runtime.snapshot(sessionId).taskProposal
+   if(!proposal||proposal.proposalId!==expectedId){setOperationError({code:'proposal_expired',message:t('proposalChanged')});return}
+   if(proposal.state==='confirming'&&operation!=='check')return
+   if(operation==='edit'){
+     setProposalDraft({proposalId:proposal.proposalId,goal:proposal.goal,criteria:[...proposal.criteria??[]],origins:[...proposal.origins],constraints:[...proposal.constraints??[]]})
+     return
+   }
+   if(operation==='cancel-edit'){setProposalDraft(undefined);return}
+   if(operation==='save'&&proposalDraft?.proposalId!==proposal.proposalId)return
+   const owner=uiGeneration.current,token=begin('proposal-'+operation)
+   try{
+    const reply=await runtime.task(sessionId,operation==='confirm'?'create':operation==='check'?'check-proposal':operation==='save'?'edit-proposal':'dismiss-proposal',{proposalId:proposal.proposalId,...(operation==='save'&&proposalDraft?{spec:{goal:proposalDraft.goal,criteria:proposalDraft.criteria,origins:proposalDraft.origins,constraints:proposalDraft.constraints}}:{})})
+    if(!current(owner)||operationVersion.current!==token||runtime.snapshot(sessionId).task)return
+    if(reply.ok)setProposalDraft(undefined)
+    if(!reply.ok)setOperationError(reply.error.code==='proposal_result_pending'?{...reply.error,message:t('proposalResultPending')}:reply.error)
+   }finally{finish(token,owner)}
+  }
   const fileOperation=async(operation:'prepare'|'confirm')=>{
    const task=runtime.snapshot(sessionId).task
    if(!task||!['generic','legacy_import'].includes(task.fileMode??''))return
@@ -184,12 +209,12 @@ export function createPanel({React,t,ui,runtime}:{React:ReactLike;t:(key:string)
   }
   const owned=uiOwner===sessionId&&snapshot.sessionId===sessionId,task=owned?snapshot.task:undefined
   return renderPanelView({h,ui,t,model:{
-   sessionId,supported:snapshot.supported,connected:owned&&snapshot.connected,liveAgent:owned&&snapshot.liveAgent,agent:owned?snapshot.agent:undefined,error:owned?operationError??snapshot.error??(snapshot.cleanupError?{...snapshot.cleanupError,message:t('cleanupFailed')}:undefined):undefined,
-   task,pages:owned?snapshot.pages:[],boundPage:owned?snapshot.binding?.lease:undefined,stopped:owned&&snapshot.stopped,busy:owned&&pendingAction!==undefined,pending:owned?pendingAction:undefined,
+   sessionId,supported:snapshot.supported,connected:owned&&snapshot.connected,liveAgent:owned&&snapshot.liveAgent,agent:owned?snapshot.agent:undefined,error:owned?(task&&operationError?.code==='proposal_result_pending'?undefined:operationError)??snapshot.error??(snapshot.cleanupError?{...snapshot.cleanupError,message:t('cleanupFailed')}:undefined):undefined,
+   task,proposalDraft:owned?proposalDraft:undefined,taskProposal:owned?snapshot.taskProposal:null,taskBinding:owned?snapshot.taskBinding:undefined,pages:owned?snapshot.pages:[],boundPage:owned?snapshot.binding?.lease:undefined,stopped:owned&&snapshot.stopped,busy:owned&&pendingAction!==undefined,pending:owned?pendingAction:undefined,
    taskForm:owned?taskForm:{goal:'',origins:'',definitionId:'',workflowRef:''},fileForm:owned?fileForm:{path:'',kind:'add',unitId:'',legalIdentity:'',firstRow:'2',lastRow:'2'},filePreview:owned?filePreview:undefined,definitions:owned?snapshot.definitions:[],userInput:owned?userInput:'',
    editing:owned?editing:undefined,moreOpen:owned&&moreOpen,detailsOpen:owned&&detailsOpen,pageDetails:owned?pageDetails:[],errors:owned?fieldErrors:{},
   },actions:{
-   task:operation=>{void taskOperation(operation)},stop:()=>{void taskOperation('cancel')},edit,cancelEdit,reloadDraft:edit,
+   task:operation=>{void taskOperation(operation)},changeProposal:setProposalDraft,proposal:(operation,id)=>{void proposalOperation(operation,id)},stop:()=>{void taskOperation('cancel')},edit,cancelEdit,reloadDraft:edit,
    toggleMore:()=>setMoreOpen(value=>!value),toggleDetails:()=>setDetailsOpen(value=>!value),togglePage:lease=>setPageDetails(value=>value.includes(lease)?value.filter(item=>item!==lease):[...value,lease]),
    changeTask:(key,value)=>{setFieldErrors(errors=>({...errors,[key]:''}));setTaskForm(form=>({...form,[key]:value,...(key==='definitionId'?{workflowRef:runtime.snapshot(sessionId).definitions.find(item=>item.id===value)?.workflows[0]?.id??''}:{})}))},
    changeFile:(key,value)=>{setFilePreview(undefined);fileBinding.current=undefined;setFileForm(form=>({...form,[key]:value}))},changeUserInput:setUserInput,file:operation=>{void fileOperation(operation)},

@@ -106,7 +106,7 @@ async function mountHost({Context,ToolsService,SkillsService,agent,connection=fa
 }
 
 describe('Host loadability', { skip: ready ? false : `missing Host build artifacts in ${checkout}: ${JSON.stringify(available)}` }, () => {
-  it('loads as a Cordis plugin and registers the six tools on the real registry', async () => {
+  it('loads as a Cordis plugin and registers the seven tools on the real registry', async () => {
     const { Context } = await importArtifact(artifacts.cordis)
     const toolsModule = await importArtifact(artifacts.tools)
     const ToolsService = toolsModule.default ?? toolsModule.ToolRuntime
@@ -116,7 +116,7 @@ describe('Host loadability', { skip: ready ? false : `missing Host build artifac
     const { root, plugin } = await mountHost({ Context, ToolsService, agent })
     const registered = registeredTools(root.tools).map((schema) => schema.name).filter((toolName:string) => toolName.startsWith('browser_'))
     assert.deepEqual(registered.sort(), [
-      'browser_act', 'browser_find', 'browser_observe', 'browser_release', 'browser_tabs', 'browser_wait',
+      'browser_act', 'browser_find', 'browser_observe', 'browser_release', 'browser_tabs', 'browser_task_propose', 'browser_wait',
     ])
     for (const schema of registeredTools(root.tools)) assert.equal(typeof schema.description, 'string')
     const tools = root.tools
@@ -142,7 +142,7 @@ describe('Host loadability', { skip: ready ? false : `missing Host build artifac
         ...(late ? {} : { SkillsService }),
       })
       try {
-        assert.equal(registeredTools(root.tools).filter(tool => tool.name.startsWith('browser_')).length, 6)
+        assert.equal(registeredTools(root.tools).filter(tool => tool.name.startsWith('browser_')).length, 7)
         if (late) {
           assert.equal(root.skills, undefined)
           await root.plugin(SkillsService)

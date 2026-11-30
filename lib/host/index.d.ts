@@ -1,12 +1,28 @@
+interface ProposalMessage {
+    readonly id: string;
+    readonly role: 'user';
+    readonly source: {
+        readonly kind: 'user';
+    };
+    readonly content: readonly {
+        readonly type: 'text';
+        readonly text: string;
+    }[];
+}
 export type LiveAgent = {
+    followup?: (message: ProposalMessage) => void;
+    status?: string;
     id: string;
     session?: {
         id?: string;
         vars?: Record<string, unknown>;
+        snapshotEvents?: () => readonly unknown[];
     };
 };
 export type ToolExec = {
     agent?: LiveAgent | undefined;
+    callId?: string;
+    rootCallId?: string;
     signal: AbortSignal;
 };
 export type FetchRoute = {
@@ -48,9 +64,11 @@ export type ResolvedCaller = {
     agent: LiveAgent;
     sessionId: string;
     agentInstanceToken: string;
+    callId?: string;
 };
 export type ControlStore = ReturnType<typeof createControlState>;
 import { TaskStore } from './task-store.ts';
+import { TaskProposalStore, type TaskProposalAccepted } from './task-proposal.ts';
 import { Config } from './config.ts';
 import { failure } from './protocol.ts';
 import { GenericFiles } from './generic-files.ts';
@@ -70,6 +88,7 @@ export declare class BrowserFlowService {
     ctx: HostContext;
     config: import("./config.ts").BrowserFlowConfig;
     tasks: TaskStore;
+    proposals: TaskProposalStore;
     importFiles: ImportFiles;
     genericFiles: GenericFiles;
     private fileGrants;
@@ -117,25 +136,56 @@ export declare class BrowserFlowService {
      * @param {ToolExec} exec - tool execution context.
      * @returns  caller verdict.
      */
-    resolveCaller(exec: Pick<ToolExec, 'agent'> & Partial<Pick<ToolExec, 'signal'>>): {
-        ok: false;
-        error: {
-            code: string;
-            message: string;
-            details?: Record<string, unknown>;
-        };
-    } | {
-        ok: true;
-        value: {
-            agent: LiveAgent;
-            sessionId: string;
-            agentInstanceToken: string;
-        };
-    };
+    resolveCaller(exec: Pick<ToolExec, 'agent'> & Partial<Pick<ToolExec, 'signal' | 'callId' | 'rootCallId'>>): Result<ResolvedCaller>;
+    /**
+     * Propose a task for explicit user confirmation in the panel.
+     *
+     * A standalone owner request for the sole current document may start a
+     * read-only inspection. All other requests use the editable proposal.
+     * @param caller - exact live caller.
+     * @param input - model-supplied goal and origins.
+     * @returns Proposal identity, or a named refusal.
+     */
+    proposeTask(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted | {
+        status: "started";
+        nextAction: "read_task";
+        task: import("./task-scope.ts").RunScope;
+    }>>;
+    /**
+     * Admitted proposal work, drained by shutdown, that rechecks both the live
+     * Agent and unload state after the binding read before touching memory.
+     * @param caller - exact live caller.
+     * @param input - model-supplied goal and origins.
+     * @returns Proposal identity, or a named refusal.
+     */
+    private proposeOwned;
+    private originalRequest;
+    private pageKey;
+    private onlyPage;
+    private startReadOnly;
+    /**
+     * Confirm one panel-visible proposal using its original stored text.
+     * @param sessionId - current panel Session.
+     * @param agentToken - exact live Agent token.
+     * @param proposalId - proposal selected in the panel.
+     * @returns Task capability created exactly once, or a refusal.
+     */
+    confirmTaskProposal(sessionId: string, agentToken: string, proposalId: string): Promise<Result<import('./task-store.ts').TaskAccess>>;
+    /**
+     * Dismiss one pending proposal without changing a task or page grant.
+     * @param sessionId - current panel Session.
+     * @param proposalId - proposal selected in the panel.
+     * @returns Dismissal receipt, or a refusal.
+     */
+    dismissTaskProposal(sessionId: string, proposalId: string): Result<{
+        dismissed: true;
+    }>;
     /** @param {ResolvedCaller} caller - exact live caller. @param {boolean} [write] - page mutation or file grant. @returns {import('./task-store.ts').TaskAccess} current task capability. */
     taskOf(caller: ResolvedCaller, write?: boolean): import('./task-store.ts').TaskAccess;
     /** @param {unknown} error - expected task failure or unexpected defect. @returns {ReturnType<typeof failure>} sanitized failure. */
     taskFailure(error: unknown): ReturnType<typeof failure>;
+    private readonly readRuns;
+    private guidance;
     /** @param {import('./task-store.ts').TaskAccess} access - verified task. @param {boolean} [withGraph] - explicitly request derived graph computation. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<object>} logged task summary. */
     taskSummary(access: import('./task-store.ts').TaskAccess, withGraph?: boolean, signal?: AbortSignal | undefined): Promise<{
         businessVerdict: string;
@@ -404,6 +454,12 @@ export declare class BrowserFlowService {
             id: string;
             stopBoundary: string;
         } | null;
+        proposalDelivery?: string | undefined;
+        requestSource: import("./request-source.ts").RequestSource | null;
+        requestHistoryRef: string | null;
+        nextAction: import("./task-guidance.ts").NextAction;
+        reason?: string;
+        accessMode?: "current_document_read_only" | undefined;
     } | {
         businessVerdict: string;
         writeBlocked: boolean;
@@ -636,9 +692,26 @@ export declare class BrowserFlowService {
             id: string;
             stopBoundary: string;
         } | null;
+        proposalDelivery?: string | undefined;
+        requestSource: import("./request-source.ts").RequestSource | null;
+        requestHistoryRef: string | null;
+        nextAction: import("./task-guidance.ts").NextAction;
+        reason?: string;
+        accessMode?: "current_document_read_only" | undefined;
     }>;
     /** @param {ResolvedCaller} caller - tool caller. @param  result - owned canonical result. @returns  task identity/state attached without reading any other task. */
     annotate<T extends object>(caller: ResolvedCaller, result: Result<T>): {
+        ok: true;
+        value: {
+            nextAction: import("./task-guidance.ts").NextAction;
+            reason?: string;
+        } & T;
+    } | {
+        task: import("./task-scope.ts").RunScope;
+        taskState: string;
+        contextVersion: number;
+        nextAction: import("./task-guidance.ts").NextAction;
+        reason?: string;
         ok: false;
         error: {
             code: string;
@@ -646,12 +719,8 @@ export declare class BrowserFlowService {
             details?: Record<string, unknown>;
         };
     } | {
-        ok: true;
-        value: T;
-    } | {
-        task: import("./task-scope.ts").RunScope;
-        taskState: string;
-        contextVersion: number;
+        nextAction: import("./task-guidance.ts").NextAction;
+        reason?: string;
         ok: false;
         error: {
             code: string;
@@ -671,6 +740,7 @@ export declare class BrowserFlowService {
         ok: true;
         value: ControlLease;
     };
+    private assertDirectPage;
     /** Hide superseded reports of the same guest or restored sidebar tab. */
     private routingConnections;
     /** Page reads and explicit file inputs select a target while the plugin is loaded. */
@@ -700,6 +770,18 @@ export declare class BrowserFlowService {
             code: string;
             message: string;
             details?: Record<string, unknown>;
+        };
+    } | {
+        ok: true;
+        value: {
+            sessionId: string;
+            pages: {
+                pageId: string;
+                title: string;
+                url: string;
+            }[];
+            currentPageId: null;
+            bindingMode: string;
         };
     } | {
         ok: true;
@@ -921,7 +1003,7 @@ export declare class BrowserFlowService {
         };
     };
     /**
-     * Register the panel routes and the six tools.
+     * Register the panel routes and the seven tools.
      *
      * The routes are registered through `ctx.inject(['connection'], ...)`, not a
      * synchronous `ctx.get('connection')`: in the real Host composition the

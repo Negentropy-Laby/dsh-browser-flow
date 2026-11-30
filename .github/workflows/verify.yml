@@ -1,0 +1,48 @@
+name: Browser Flow verification
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.22.3
+          cache: npm
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: 1.26.5
+          cache: false
+      - run: npm ci
+      - name: Verify Browser Flow
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        shell: powershell
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP ('browser-flow-acl-' + [guid]::NewGuid())
+          $env:BROWSER_FLOW_CI_PROBE = $probe
+          node --input-type=module -e "import {tmpdir} from 'node:os'; import {noLinks} from './lib/host/task-definitions.js'; import {privateDirectory} from './lib/host/file-core.js'; noLinks(tmpdir(),tmpdir()); await privateDirectory(process.env.BROWSER_FLOW_CI_PROBE)"
+          if ($LASTEXITCODE -ne 0) {
+            $env:BROWSER_FLOW_PRIVATE_ROOT = $probe
+            $source = Get-Content -LiteralPath src/file-core.ts -Raw
+            $script = [regex]::Match($source, 'const script = `([^`]+)`').Groups[1].Value
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+            & "$PSHOME/powershell.exe" -NoProfile -NonInteractive -EncodedCommand $encoded
+            throw 'The private task storage probe failed'
+          }
+          npm run verify
+          exit $LASTEXITCODE
+      - name: Check packaged artifacts against Git
+        shell: pwsh
+        run: |
+          if (git status --porcelain --untracked-files=all -- lib) {
+            throw "The build produced a different lib directory"
+          }

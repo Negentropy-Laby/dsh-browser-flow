@@ -4,7 +4,7 @@ import {validateCommand} from '../../src/protocol.ts'
 import {programFor,type PageOperation} from '../../src/clientcore.ts'
 import {PAGE_CODE} from '../../src/panel.ts'
 import {expectOk,expectRecord,expectString,present} from './assertions.ts'
-/** Drive the actual six-tool command channel against one owned native page. */
+/** Drive the actual seven-tool command channel against one owned native page. */
 export function nativeToolPump(service:BrowserFlowService,agent:{id:string},page:(program:string,userGesture?:boolean)=>Promise<unknown>,instanceId='panel',generation=1) {
  return async(name:string,args:Record<string,unknown>)=>{
   let ready!:()=>void;const signal=new Promise<void>(r=>{ready=r}),original=service.state.run

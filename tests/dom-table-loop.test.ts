@@ -5,7 +5,7 @@ import {hostPort} from './helpers/ports.ts'
 import { throughPage } from './helpers/through-page.ts'
 import { bindTestTask } from './helpers/bind-task.ts'
 /**
- * The six tools driven in order against a real DOM table.
+ * The six page tools driven in order against a real DOM table.
  *
  * The other tests check the tools' failure paths and the page programs in
  * isolation. This one drives the sequence — locate a cell, edit it,
@@ -59,7 +59,7 @@ const tableHtml = `<!doctype html><html><body>
 <!-- browser-flow fixture script -->
 </body></html>`
 
-describe('six-tool DOM table closed loop', { skip: jsdomEntry === undefined ? 'jsdom is unavailable' : false }, () => {
+describe('DOM table closed loop with the six page tools', { skip: jsdomEntry === undefined ? 'jsdom is unavailable' : false }, () => {
   it('locates a cell, edits it, saves, and re-reads the saved value', async () => {
     const { JSDOM } = await import(pathToFileURL(entryOf(present(jsdomEntry))).href)
     const dom = new JSDOM(tableHtml.replace('<!-- browser-flow fixture script -->',`<script>${fixtureProgram('installTableLoop')}</script>`), { url: 'https://sample.test/inventory', runScripts: 'dangerously' })

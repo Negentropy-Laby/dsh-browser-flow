@@ -1,3 +1,4 @@
+import type { ProposalSpec } from './task-spec.ts';
 import { isRecord } from './object.ts';
 export type ErrorCode = (typeof ERROR_CODES)[number];
 /** Canonical success/failure union used inside the Host. */
@@ -107,6 +108,19 @@ export interface ResultEnvelope {
         message?: string;
     };
 }
+/** A bounded Agent proposal rendered to the user before any task exists. */
+export interface TaskProposalView extends ProposalSpec {
+    nextAction?: import('./task-guidance.ts').NextAction;
+    proposalId: string;
+    expiresAt: string;
+    state: 'pending' | 'confirming' | 'failed';
+    error?: {
+        code: string;
+        message: string;
+    };
+}
+/** Read-only binding outcome used by the panel and proposal tool. */
+export type TaskBindingState = 'absent' | 'bound' | 'unavailable';
 /** Protocol revision. A mismatch fails the handshake loudly instead of guessing. */
 export declare const PROTOCOL_VERSION = 5;
 /** Base path of this plugin's Host routes on the existing `/api` connection. */

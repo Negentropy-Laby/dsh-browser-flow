@@ -7,6 +7,7 @@
     "result": {
       "ok": true,
       "value": {
+        "nextAction": "read_task",
         "documentToken": "doc",
         "import": {
           "verdict": "not_dispatched",
@@ -43,6 +44,7 @@
     "result": {
       "ok": true,
       "value": {
+        "nextAction": "read_task",
         "action": "set_file",
         "dispatched": true,
         "fileGrantId": "FILE_GRANT",
@@ -67,6 +69,7 @@
     "result": {
       "ok": true,
       "value": {
+        "nextAction": "read_task",
         "documentToken": "doc",
         "import": {
           "verdict": "import_confirmed",

@@ -38,3 +38,5 @@ export declare function taskFileMode(m: {
     adapter: string;
     workflowRef: string;
 }): FileMode;
+/** Generations with goal-linked intents and evidence freshness checks. */
+export declare const hasGoalLinks: (version: unknown) => version is 4 | 3;

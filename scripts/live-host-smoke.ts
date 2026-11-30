@@ -7,7 +7,7 @@
  *
  * - the real `dsh plugin` install path writing the profile manifest;
  * - the real Loader composing the plugin row from `cordis.patch.yml`;
- * - the real Host mounting the plugin, its six tools, and its `/api` routes;
+ * - the real Host mounting the plugin, its seven tools, and its `/api` routes;
  * - the real client bundle served at the boot graph's combo URL;
  * - the protocol refusals for a caller without a current Agent or binding.
  *
@@ -171,7 +171,7 @@ async function main(scratch: string) {
       check('the served bundle registers under the package name', bundleText.includes("id: '@negentropy/dsh-browser-flow'"))
     }
 
-    // 4. The panel channel answers with the six tools and explicit capabilities.
+    // 4. The panel channel answers with the seven tools and explicit capabilities.
     const hello = await post(base, cookie, '/api/browser-flow/hello', {
       kind: 'hello', protocolVersion: 5, connectionGeneration: 1, sessionId: 'smoke-session',
       panel: {
@@ -180,7 +180,7 @@ async function main(scratch: string) {
       },
     })
     check('the panel channel answers', hello.status === 200, `status ${String(hello.status)}`)
-    check('all six tools are live', listField(hello.body,'value','tools')?.length===6,
+    check('all seven tools are live', listField(hello.body,'value','tools')?.length===7,
       JSON.stringify(field(hello.body,'value','tools')))
     check('unsupported capabilities are declared', field(hello.body,'value','capabilities','screenshot') === 'unsupported'
       && field(hello.body,'value','capabilities','visual') === 'unsupported')

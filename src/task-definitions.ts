@@ -1,3 +1,5 @@
+import {validOrigins} from './task-spec.ts'
+export {validOrigins} from './task-spec.ts'
 export type Workflow = {
     id: string;
     skill: string;
@@ -60,13 +62,6 @@ export const localId = (value: unknown) : value is string => typeof value === 's
 function resourcePath(value: unknown) : value is string {
   return typeof value === 'string' && value.length < 240 && !isAbsolute(value) && !/[\\:\x00-\x1f]/.test(value)
     && value.split('/').every(part => part !== '' && part !== '.' && part !== '..')
-}
-/** Exact task-scope origins. Only definition-free generic tasks may omit this restriction. */
-export function validOrigins(value: unknown, allowEmpty = false) : value is string[] {
-  return Array.isArray(value) && (allowEmpty || value.length > 0) && value.length <= 16 && value.every(item => {
-    if (typeof item !== 'string' || item.length>512) return false
-    try { const url = new URL(item); return ['http:', 'https:'].includes(url.protocol) && url.origin === item && !url.username && !url.password } catch { return false }
-  }) && new Set(value).size === value.length
 }
 /** @param {unknown} raw - durable declaration. @returns {Definition} validated local data, never executable modules. */
 export function validateDefinition(raw: unknown) : Definition {

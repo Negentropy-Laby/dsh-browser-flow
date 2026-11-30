@@ -1,14 +1,26 @@
+import {proposalGuidance,taskGuidance,type Guidance} from './task-guidance.ts'
+import {resolveRequest} from './request-source.ts'
 import {FileGrantCollection} from './file-grants.ts'
 import {taskAsset} from './task-exploration.ts'
 import {taskFileMode} from './task-scope.ts'
 import { pageIdentity, fileIdentity, eventResourceDescriptor } from './task-resources.ts'
 
+interface ProposalMessage {
+  readonly id:string
+  readonly role:'user'
+  readonly source:{readonly kind:'user'}
+  readonly content:readonly {readonly type:'text';readonly text:string}[]
+}
 export type LiveAgent = {
+    followup?:(message:ProposalMessage)=>void;
+    status?:string;
     id: string;
-    session?: { id?:string; vars?: Record<string, unknown> };
+    session?: { id?:string; vars?: Record<string, unknown>; snapshotEvents?:()=>readonly unknown[] };
 };
 export type ToolExec = {
     agent?: LiveAgent | undefined;
+    callId?:string;
+    rootCallId?:string;
     signal: AbortSignal;
 };
 export type FetchRoute = {
@@ -48,6 +60,7 @@ export type ResolvedCaller = {
     agent: LiveAgent;
     sessionId: string;
     agentInstanceToken: string;
+    callId?:string;
 };
 export type ControlStore = ReturnType<typeof createControlState>;
 
@@ -63,7 +76,7 @@ export type ControlStore = ReturnType<typeof createControlState>;
  * - Serve the panel channel as exact routes on the existing authenticated
  *   `/api` connection (`ctx.connection.fetch.register`), which is the mechanism
  *   this Host version actually loads for external plugins.
- * - Register the six tools and answer them through the same state machine, so
+ * - Register the seven tools and answer them through the same state machine, so
  *   the model path and the panel path cannot diverge.
  *
  * The plugin registers no `ctx.browserUse` and modifies no Host source.
@@ -72,9 +85,10 @@ export type ControlStore = ReturnType<typeof createControlState>;
  */
 
 import { pagePolicy, navigationVerdict } from './task-adapters.ts'
-import { TaskStore, TaskError } from './task-store.ts'
+import { TaskStore, TaskError, type BindingRead } from './task-store.ts'
+import { TaskProposalStore, proposalInputIssue, type TaskProposalAccepted } from './task-proposal.ts'
 import { sameRunScope } from './task-scope.ts'
-import { randomUUID } from 'node:crypto'
+import { createHash,randomUUID } from 'node:crypto'
 import { Config, resolveConfig } from './config.ts'
 import { PROTOCOL_VERSION, ROUTE_PREFIX, failure, success, validateHello, validateResult } from './protocol.ts'
 import { join } from 'node:path'
@@ -122,6 +136,7 @@ graph: GraphWorkers;
 ctx: HostContext;
 config: import("./config.ts").BrowserFlowConfig;
 tasks: TaskStore;
+proposals: TaskProposalStore;
 importFiles: ImportFiles;
 genericFiles: GenericFiles;
 private fileGrants:FileGrantCollection;
@@ -153,6 +168,7 @@ closing: Promise<void> | undefined;
     this.fileGrants=new FileGrantCollection([this.importFiles,this.genericFiles])
      this.instanceTokens=new WeakMap()
     this.now=monotonicNow
+    this.proposals=new TaskProposalStore({ttlMs:config.taskProposalTtlMs,limit:config.taskProposalLimit,now:()=>this.now()})
     this.state =  createControlState({now:()=>this.now()})
     this.tasks.controlDocument=access=>{
       const sessionId=access.scope.ownerSessionId,agent=this.ctx.agents?.get(sessionId)
@@ -185,7 +201,7 @@ closing: Promise<void> | undefined;
   /** @param {ResolvedCaller} caller - original Agent. @param {import('./task-store.ts').TaskAccess} access - original task/run. @param  lease - original lease. @param {string} stamp - captured binding. @param {boolean} [write] - enforce task write admission. @returns {void} no changed binding is allowed to reach a guest. */
   assertCurrent(caller: ResolvedCaller,access: import('./task-store.ts').TaskAccess,lease: ControlLease,stamp: string,write: boolean=true) : void {
     this.tasks.openTask(access,write)
-    if(this.closed || this.taskTransitions.has(caller.sessionId) || this.ctx.agents?.get(caller.sessionId)!==caller.agent || lease.state!=='active' || this.state.leaseFor(caller.agent,caller.agentInstanceToken,caller.sessionId)!==lease || this.leaseStamp(lease)!==stamp)throw new TaskError('revoked','the task or page binding changed during the operation; no new page dispatch is permitted')
+    if(this.closed || this.taskTransitions.has(caller.sessionId) || this.ctx.agents?.get(caller.sessionId)!==caller.agent || lease.state!=='active' || this.state.leaseFor(caller.agent,caller.agentInstanceToken,caller.sessionId)!==lease || !this.leaseOf(caller).ok || this.leaseStamp(lease)!==stamp)throw new TaskError('revoked','the task or page binding changed during the operation; no new page dispatch is permitted')
   }
   /**
    * Token for one live Agent object, minted on first sight.
@@ -209,7 +225,7 @@ closing: Promise<void> | undefined;
    * @param {ToolExec} exec - tool execution context.
    * @returns  caller verdict.
    */
-  resolveCaller(exec: Pick<ToolExec,'agent'> & Partial<Pick<ToolExec,'signal'>>) {
+  resolveCaller(exec: Pick<ToolExec,'agent'> & Partial<Pick<ToolExec,'signal'|'callId'|'rootCallId'>>):Result<ResolvedCaller> {
     const agent = exec?.agent
     if (agent === undefined || agent === null) {
       return failure('no_live_agent', 'this tool runs only inside an Agent turn; start the Session\'s Agent first')
@@ -222,13 +238,147 @@ closing: Promise<void> | undefined;
     if (registered !== agent) {
       return failure('agent_mismatch', 'the calling Agent is not the registered live Agent for this Session')
     }
-    return success({ agent, sessionId, agentInstanceToken: this.tokenOf(agent) })
+    return success({ agent, sessionId, agentInstanceToken: this.tokenOf(agent),...(exec.rootCallId||exec.callId?{callId:exec.rootCallId??exec.callId}:{}) })
+  }
+
+  /**
+   * Propose a task for explicit user confirmation in the panel.
+   *
+   * A standalone owner request for the sole current document may start a
+   * read-only inspection. All other requests use the editable proposal.
+   * @param caller - exact live caller.
+   * @param input - model-supplied goal and origins.
+   * @returns Proposal identity, or a named refusal.
+   */
+  async proposeTask(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted|{status:"started";nextAction:"read_task";task:import("./task-scope.ts").RunScope}>> {
+    return this.own(() => this.proposeOwned(caller, input, signal))
+  }
+
+  /**
+   * Admitted proposal work, drained by shutdown, that rechecks both the live
+   * Agent and unload state after the binding read before touching memory.
+   * @param caller - exact live caller.
+   * @param input - model-supplied goal and origins.
+   * @returns Proposal identity, or a named refusal.
+   */
+  private async proposeOwned(caller: ResolvedCaller, input: unknown, signal?: AbortSignal): Promise<Result<TaskProposalAccepted|{status:"started";nextAction:"read_task";task:import("./task-scope.ts").RunScope}>> {
+    if (signal?.aborted) return failure('deadline_exceeded', 'task proposal was cancelled')
+    if (this.closed) return failure('connection_stale', 'the browser control service was unloaded')
+    const issue = proposalInputIssue(input)
+    if (issue !== undefined) return failure('invalid_request', issue)
+    const live = this.ctx.agents?.get(caller.sessionId)
+    if (live !== caller.agent) return failure('agent_mismatch', 'the calling Agent is no longer the registered live Agent for this Session')
+    const value = structuredClone(input) as import('./task-spec.ts').ProposalSpec
+    let binding: BindingRead
+    try {
+      binding = await this.tasks.readBinding(caller.sessionId)
+    } catch (error) {
+      void error
+      return failure('task_unavailable', 'task storage could not be checked; correct it before proposing a task')
+    }
+    if (signal?.aborted) return failure('deadline_exceeded', 'task proposal was cancelled')
+    if (this.closed) return failure('connection_stale', 'the browser control service was unloaded')
+    if (this.ctx.agents?.get(caller.sessionId) !== caller.agent) return failure('agent_mismatch', 'the calling Agent is no longer the registered live Agent for this Session')
+    const request=this.originalRequest(caller)
+    if (binding.kind === 'bound') {
+      const existing=this.tasks.current(caller.sessionId)
+      const data=existing&&this.tasks.openTask(existing)
+      if(existing&&data?.state==='active'&&data.manifest.directPage&&request?.source.messageId===data.manifest.requestHistory?.source?.messageId
+        &&value.goal.trim()===data.manifest.goal&&!value.constraints?.length&&!value.criteria?.length
+        &&!value.origins?.some(origin=>!data.manifest.origins.includes(origin))){
+        return success({status:'started',nextAction:'read_task',task:existing.run})
+      }
+      return failure('task_bound', 'use browser_observe(view=task) for this Session’s current task; start a new Session for a separate task')
+    }
+    if (binding.kind === 'unavailable') {
+      return failure('task_unavailable', binding.message)
+    }
+    try{
+      const started=await this.startReadOnly(caller,signal,request,value)
+      if(started)return success({status:'started',nextAction:'read_task',task:started.run})
+    }catch(error){return this.taskFailure(error)}
+    return this.proposals.propose(caller.sessionId, caller.agentInstanceToken, {
+      ...value,origins:value.origins??[],
+    },request?.source)
+  }
+
+  private originalRequest(caller:ResolvedCaller){
+    const session=caller.agent.session
+    return session?.id===caller.sessionId&&caller.callId?resolveRequest(caller.sessionId,caller.callId,session.snapshotEvents?.()??[]):undefined
+  }
+  private pageKey(connection:import('./state.ts').PanelConnection,page:import('./state.ts').PanelPage){
+    return createHash('sha256').update(JSON.stringify([connection.instanceId,connection.generation,page.lease,page.partition,page.documentToken])).digest('hex')
+  }
+  private onlyPage(sessionId:string){
+    this.state.expireIdleConnections(this.config.connectionIdleMs)
+    const pages=this.routingConnections(sessionId).flatMap(connection=>connection.pages.flatMap(page=>{
+      if(connection.retiredDocuments?.has(page.lease))return []
+      try{
+        const url=new URL(page.url)
+        return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?[{origin:url.origin,key:this.pageKey(connection,page)}]:[]
+      }catch{return []}
+    }))
+    return pages.length===1?pages[0]:undefined
+  }
+  private async startReadOnly(caller:ResolvedCaller,signal:AbortSignal|undefined,request=this.originalRequest(caller),input?:import('./task-spec.ts').ProposalSpec){
+    const goal=request?.text?.trim()
+    if(!request||!goal||!/^(?:(?:请)?核对当前页面[。！]?|(?:please )?(?:check|inspect) the current page[.!]?)$/iu.test(goal))return
+    const page=this.onlyPage(caller.sessionId)
+    if(!page||input&&(input.goal.trim()!==goal||input.constraints?.length||input.criteria?.length||input.origins?.some(origin=>origin!==page.origin)))return
+    const admit=()=>!this.closed&&!signal?.aborted&&this.ctx.agents?.get(caller.sessionId)===caller.agent
+      &&!this.proposals.view(caller.sessionId,caller.agentInstanceToken)&&this.onlyPage(caller.sessionId)?.key===page.key
+      &&this.originalRequest(caller)?.source.messageId===request.source.messageId
+    if(!admit())return
+    return this.tasks.create(caller.sessionId,{goal,origins:[page.origin],criteria:[goal]},
+      undefined,{source:request.source,versions:[]},{page:page.key,admit})
+  }
+
+  /**
+   * Confirm one panel-visible proposal using its original stored text.
+   * @param sessionId - current panel Session.
+   * @param agentToken - exact live Agent token.
+   * @param proposalId - proposal selected in the panel.
+   * @returns Task capability created exactly once, or a refusal.
+   */
+  async confirmTaskProposal(sessionId: string, agentToken: string, proposalId: string): Promise<Result<import('./task-store.ts').TaskAccess>> {
+    const agent=this.ctx.agents?.get(sessionId)
+    const receipt = await this.proposals.confirm(sessionId, agentToken, proposalId, async (spec,history)=>{
+      const access=await this.tasks.create(sessionId,spec,proposalId,history)
+      await this.tasks.deliverProposal(access,()=>{
+        if(this.closed||this.taskTransitions.has(sessionId)||!agent?.followup||this.ctx.agents?.get(sessionId)!==agent||this.tokenOf(agent)!==agentToken)return false
+        const message:ProposalMessage={id:randomUUID(),role:'user',source:{kind:'user'},content:[{type:'text',text:
+          'Browser Flow: the user confirmed this task and requested execution. First read browser_observe(view="task"). Continue in this Session, follow its constraints and report evidence for each completion criterion.'}]}
+        agent.followup(message)
+        return true
+      })
+      return access
+    })
+    if (!receipt.ok) {
+      if(receipt.error.code==='proposal_expired'&&(await this.tasks.readBinding(sessionId)).kind==='bound'){
+        const current=await this.tasks.forSession(sessionId)
+        if(this.tasks.openTask(current).proposalStart?.proposalId===proposalId)return success(current)
+      }
+      return receipt
+    }
+    const access = await this.tasks.forSession(sessionId)
+    if (access.scope.taskId !== receipt.value) return failure('task_scope_mismatch','the Session binding changed after confirmation')
+    return success(access)
+  }
+
+  /**
+   * Dismiss one pending proposal without changing a task or page grant.
+   * @param sessionId - current panel Session.
+   * @param proposalId - proposal selected in the panel.
+   * @returns Dismissal receipt, or a refusal.
+   */
+  dismissTaskProposal(sessionId: string, proposalId: string): Result<{ dismissed: true }> {
+    return this.proposals.dismiss(sessionId, proposalId)
   }
 
   /** @param {ResolvedCaller} caller - exact live caller. @param {boolean} [write] - page mutation or file grant. @returns {import('./task-store.ts').TaskAccess} current task capability. */
   taskOf(caller: ResolvedCaller,write: boolean=false) : import('./task-store.ts').TaskAccess {
     const access=this.tasks.current(caller.sessionId)
-    if(!access)throw new TaskError('task_not_bound','bind a task in Browser Flow or open view=task to recover this Session’s binding')
+    if(!access)throw new TaskError('task_not_bound','use browser_observe(view=task) to recover this Session’s task, or browser_task_propose to offer a task for confirmation')
     this.tasks.openTask(access,write)
     return access
   }
@@ -238,6 +388,15 @@ closing: Promise<void> | undefined;
     this.ctx.logger?.error?.('browser-flow: task operation failed; dependent writes remain disabled')
     return failure('task_storage_failed','task operation could not be recorded; release the page and hand off')
   }
+  private readonly readRuns=new WeakMap<LiveAgent,string>()
+  private guidance(access:import('./task-store.ts').TaskAccess):Guidance {
+    const data=this.tasks.openTask(access),agent=this.ctx.agents?.get(access.scope.ownerSessionId)
+    const block=data.unhealthy?'task_storage_failed':data.blocked?'unknown_outcome':!data.readOnly&&!this.tasks.writable?'task_unavailable':undefined
+    return taskGuidance(data.readOnly?'read_only':data.waiting&&data.state==='active'?'awaiting_user':data.state,
+      data.proposalStart?.runId===access.run.runId?data.proposalStart.state:undefined,
+      !!agent&&this.readRuns.get(agent)===access.run.runId,block)
+  }
+
   /** @param {import('./task-store.ts').TaskAccess} access - verified task. @param {boolean} [withGraph] - explicitly request derived graph computation. @param {AbortSignal} [signal] - caller cancellation. @returns {Promise<object>} logged task summary. */
   async taskSummary(access: import('./task-store.ts').TaskAccess,withGraph: boolean=false,signal: AbortSignal | undefined=undefined) {
     const data=this.tasks.openTask(access)
@@ -250,7 +409,11 @@ closing: Promise<void> | undefined;
     const instructions=(workflow?.instructions ?? []).map(name=>({name,ref:definitionRef(name),text:data.snapshot?.files[name] ?? ''}))
     if(isExploration(data.manifest))instructions.push({name:'exploration',ref:'exploration:guide',text:EXPLORATION_GUIDE})
     const instructionBudget=Math.floor(this.config.observeMaxChars/2/Math.max(1,instructions.length))
-    return {task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
+    const start=data.proposalStart
+    const actor=this.ctx.agents?.get(access.scope.ownerSessionId)
+    if(start&&actor?.status!=='running')start.observedBy=undefined
+    const delivery=start?.runId===access.run.runId?(start.state==='notified'&&actor&&start.observedBy===actor?'running':start.state):undefined
+    return {...(data.manifest.directPage?{accessMode:'current_document_read_only' as const}:{}),...this.guidance(access),requestSource:data.manifest.requestHistory?.source??null,requestHistoryRef:data.manifest.requestHistory?'request:history':null,...(delivery?{proposalDelivery:delivery}:{}),task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
       definition:data.manifest.definitionId ? {id:data.manifest.definitionId,version:data.manifest.definitionVersion,digest:data.manifest.definitionDigest} : null,
       workflow:workflow ? {id:workflow.id,stopBoundary:workflow.stopBoundary} : null,
       ...(exploration?{exploration,assetCoverage:exploration.assetCoverage,usage:'Read graph_overview; add_intent; claim_intent; observe/act; check_evidence; record_fact; finish_intent; prove_goal. Intent is an exploration direction, not a click. Business interpretation is Agent-authored.'}:{}),
@@ -265,9 +428,17 @@ closing: Promise<void> | undefined;
     try {
       const access=this.taskOf(caller)
       const data=this.tasks.openTask(access)
-      return result.ok ? success({...result.value,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length})
-        : {...result,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length}
-    }catch{return result}
+      const guidance:Guidance=!result.ok&&['task_storage_failed','task_unavailable','unknown_outcome','connection_stale','agent_mismatch'].includes(result.error.code)
+        ?{nextAction:'blocked',reason:result.error.code}:this.guidance(access)
+      return result.ok ? success({...guidance,...result.value,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length})
+        : {...result,...guidance,task:access.run,taskState:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length}
+    }catch{
+      const pending=this.proposals.view(caller.sessionId,caller.agentInstanceToken)
+      const code=result.ok?undefined:result.error.code
+      const guidance=code&&['task_unavailable','task_storage_failed','agent_mismatch','connection_stale'].includes(code)
+        ?{nextAction:'blocked' as const,reason:code}:proposalGuidance(pending?.state,pending?.error?.code)
+      return result.ok?success({...guidance,...result.value}):{...result,...guidance}
+    }
   }
 
   /** Resolve an existing routing binding; writes and waits never acquire one. */
@@ -280,11 +451,15 @@ closing: Promise<void> | undefined;
     if(lease.task){
       const access=this.tasks.current(caller.sessionId)
       if(!access||!sameRunScope(access.run,lease.task))return failure('stale_observation','observe the current task page')
-      try{this.tasks.assertPage(access,page.url)}catch(error){return this.taskFailure(error)}
+      try{this.tasks.assertPage(access,page.url);this.assertDirectPage(access,connection!,page)}catch(error){return this.taskFailure(error)}
     }
     return success(lease)
   }
 
+  private assertDirectPage(access:import('./task-store.ts').TaskAccess,connection:import('./state.ts').PanelConnection,page:import('./state.ts').PanelPage){
+    const key=this.tasks.openTask(access).manifest.directPage
+    if(key&&key!==this.pageKey(connection,page))throw new TaskError('task_scope_mismatch','this read-only task is limited to its original page and document')
+  }
   /** Hide superseded reports of the same guest or restored sidebar tab. */
   private routingConnections(sessionId:string){
     const connections=this.state.connectionsFor(sessionId)
@@ -320,7 +495,7 @@ closing: Promise<void> | undefined;
         if(!prior||isHeld||!priorHeld&&(connection.lastSeen>prior.connection.lastSeen||connection.lastSeen===prior.connection.lastSeen&&connection.instanceId<prior.connection.instanceId))candidates.set(page.lease,{connection,page})
       }
       const inScope=(candidate:Candidate)=>{
-        try{this.tasks.assertPage(access,candidate.page.url);return true}
+        try{this.tasks.assertPage(access,candidate.page.url);this.assertDirectPage(access,candidate.connection,candidate.page);return true}
         catch(error){if(error instanceof TaskError&&error.code==='task_scope_mismatch')return false;throw error}
       }
       let selected=pageId===undefined&&held?.task&&sameRunScope(held.task,access.run)?candidates.get(held.lease):pageId===undefined?undefined:candidates.get(pageId)
@@ -336,6 +511,7 @@ closing: Promise<void> | undefined;
       }
       this.tasks.assertPage(access,selected.page.url)
       const {connection,page}=selected
+      this.assertDirectPage(access,connection,page)
       const bound=this.state.bindPage({task:access.run,sessionId:caller.sessionId,agent:caller.agent,agentInstanceToken:caller.agentInstanceToken,
         connectionInstanceId:connection.instanceId,connectionGeneration:connection.generation,lease:page.lease,partition:page.partition,documentToken:page.documentToken,tabId:page.tabId})
       this.fileGrants.prune()
@@ -367,7 +543,7 @@ closing: Promise<void> | undefined;
    * @returns  page list.
    */
   listTabs(caller: ResolvedCaller) {
-    try{this.taskOf(caller)}catch(error){return this.taskFailure(error)}
+    const task=this.tasks.current(caller.sessionId)
     const connections = this.routingConnections(caller.sessionId)
     if (connections.length === 0) {
       return failure('page_unavailable', 'the Browser Flow runtime has not discovered a Browser page for this Session')
@@ -388,6 +564,15 @@ closing: Promise<void> | undefined;
         if (existing !== undefined && existing.bound === true && page.bound !== true) continue
         byLease.set(page.lease, { ...page, url: redactUrl(page.url) })
       }
+    }
+    if(!task){
+      const pages=[...byLease.values()].flatMap(({pageId,title,url})=>{
+        try{
+          const address=new URL(url)
+          return ['https:','http:'].includes(address.protocol)?[{pageId,title,url:address.origin}]:[]
+        }catch{return []}
+      })
+      return success({sessionId:caller.sessionId,pages,currentPageId:null,bindingMode:'plugin'})
     }
     const lease = this.leaseOf(caller)
     const generic=lease.ok?this.genericFiles.current(lease.value):undefined
@@ -497,9 +682,22 @@ closing: Promise<void> | undefined;
     ref: string;
     offset: number;projectionId?:string;query?:unknown;documentToken?:string;elementRef?:string;pageId?:string;
 }) {
+    if((view==='task'||view==='page'||!view)&&!detail&&!this.tasks.current(caller.sessionId)){
+      try{
+        if((await this.tasks.readBinding(caller.sessionId)).kind==='absent')await this.startReadOnly(caller,signal)
+      }catch(error){return this.taskFailure(error)}
+    }
     if(view==='file'){try{const access=await this.tasks.forSession(caller.sessionId);if(!detail?.ref)throw new TaskError('invalid_request','file snapshot ref required');return success(await this.tasks.fileView(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId))}catch(error){return this.taskFailure(error)}}
     if(view==='task'){
-      try{const access=await this.tasks.forSession(caller.sessionId);return success(detail?.query ? await this.tasks.queryExploration(access,detail.query,this.config.observeMaxChars) : detail?.ref ? await this.tasks.detail(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId) : await this.taskSummary(access,true,signal))}catch(error){return this.taskFailure(error)}
+      try{const access=await this.tasks.forSession(caller.sessionId)
+        const start=this.tasks.openTask(access).proposalStart
+        if(start?.runId===access.run.runId&&this.ctx.agents?.get(caller.sessionId)===caller.agent)start.observedBy=caller.agent
+        if(detail?.query)return success(await this.tasks.queryExploration(access,detail.query,this.config.observeMaxChars))
+        if(detail?.ref)return success(await this.tasks.detail(access,detail.ref,detail.offset,this.config.observeMaxChars,detail.projectionId))
+        const summary=await this.taskSummary(access,true,signal)
+        if(this.ctx.agents?.get(caller.sessionId)!==caller.agent)return failure('agent_mismatch','the Agent changed while reading the task')
+        this.readRuns.set(caller.agent,access.run.runId)
+        return success({...summary,...this.guidance(access)})}catch(error){return this.taskFailure(error)}
     }
     if(signal?.aborted)return failure('deadline_exceeded','the observation was cancelled before page selection')
     const binding=this.ensureBinding(caller,detail?.pageId)
@@ -697,7 +895,7 @@ closing: Promise<void> | undefined;
   }
 
   /**
-   * Register the panel routes and the six tools.
+   * Register the panel routes and the seven tools.
    *
    * The routes are registered through `ctx.inject(['connection'], ...)`, not a
    * synchronous `ctx.get('connection')`: in the real Host composition the
@@ -795,7 +993,7 @@ closing: Promise<void> | undefined;
       protocolVersion: PROTOCOL_VERSION,
       generation: registered.value.generation,
       capabilities: {
-        observe: true, find: true, act: true, wait: true, release: true,
+        observe: true, find: true, act: true, wait: true, release: true, taskProposal: true,
         screenshot: 'unsupported', crossFrame: 'unsupported', visual: 'unsupported',
       },
       tools: [...this.tools.keys()],
@@ -826,14 +1024,19 @@ closing: Promise<void> | undefined;
     if (!hello.ok) return Response.json(failure('protocol_violation', hello.reason), { status: 400 })
     const registered = this.state.registerConnection(hello.hello)
     if (!registered.ok) return Response.json(registered, { status: 409 })
-    const live = this.ctx.agents?.get(sessionId)
+    let task=this.tasks.current(sessionId)
+    const durable=task?undefined:await this.tasks.readBinding(sessionId)
+    let taskBinding:import('./protocol.ts').TaskBindingState=durable?.kind??'bound'
+    if(!task&&durable?.kind==='bound'){
+      try{task=await this.tasks.forSession(sessionId)}catch{taskBinding='unavailable'}
+    }
+    const summary=task?await this.taskSummary(task):null
+    if(this.closed||!this.state.connectionsFor(sessionId).some(c=>c.instanceId===instanceId&&c.generation===connectionGeneration))return Response.json(failure('connection_stale','the runtime connection changed during the task read'),{status:409})
+    const live=this.ctx.agents?.get(sessionId)
     if(live)this.state.retireLeasesOfReplacedAgents(sessionId,live)
-    const agent = live === undefined || live === null
-      ? null
-      : { id: sessionId, instance: instanceDigest(this.tokenOf(live)) }
+    const agent=live?{id:sessionId,instance:instanceDigest(this.tokenOf(live))}:null
+    const taskProposal=taskBinding==='absent'&&live?this.proposals.view(sessionId,this.tokenOf(live)):null
     this.fileGrants.prune()
-    const task=this.tasks.current(sessionId)
-    const summary=task ? await this.taskSummary(task) : null
     // Polling mirrors an existing binding; it never restores one after release.
     // Capture sequence before takeCommands increments it for this exact batch.
     const binding=this.panelBinding(instanceId,connectionGeneration,sessionId)
@@ -842,7 +1045,7 @@ closing: Promise<void> | undefined;
     if(!this.definitionMenu||this.now()-this.definitionMenu.at>=this.config.pollWaitMs){
       this.definitionMenu={at:this.now(),items:listDefinitions(this.tasks.root).map(item=>({id:item.definition.id,workflows:item.definition.workflows.map(row=>({id:row.id,description:row.description}))}))}
     }
-    return Response.json(success({ task:summary,
+    return Response.json(success({ task:summary,taskBinding,taskProposal,...(task?this.guidance(task):taskBinding==='unavailable'?{nextAction:'blocked',reason:'task_unavailable'}:proposalGuidance(taskProposal?.state,taskProposal?.error?.code)),
       definitions:this.definitionMenu.items,
       protocolVersion:PROTOCOL_VERSION,commands: taken.value.commands, dropped: taken.value.dropped, agent, binding }))
   }
@@ -899,15 +1102,58 @@ closing: Promise<void> | undefined;
 
   /** Task lifecycle and user input, independent of automatic page binding. */
   async handleTask(request:Request):Promise<Response> {
-    const result=await this.own(()=>this.taskOwned(request))
+    const result=await this.own(()=>this.taskOwned(request)).catch(error=>this.taskFailure(error))
     return result instanceof Response?result:Response.json(result,{status:409})
   }
   private async taskOwned(request:Request):Promise<Response> {
     const parsed=await this.panelRequest(request)
     if(!parsed.ok)return Response.json(parsed,{status:409})
     const {body,sessionId}=parsed.value
-    if(Object.keys(body).some(key=>!['protocolVersion','instanceId','connectionGeneration','sessionId','taskOperation','task','spec','waitId','userInput'].includes(key))
-      ||typeof body.taskOperation!=='string'||!['create','open','revise','cancel','finish','resume'].includes(body.taskOperation))return Response.json(failure('invalid_request','provide one supported task operation'),{status:400})
+    if(Object.keys(body).some(key=>!['protocolVersion','instanceId','connectionGeneration','sessionId','taskOperation','task','spec','waitId','userInput','proposalId'].includes(key))
+      ||typeof body.taskOperation!=='string'||!['create','open','revise','cancel','finish','resume','dismiss-proposal','check-proposal','edit-proposal'].includes(body.taskOperation))return Response.json(failure('invalid_request','provide one supported task operation'),{status:400})
+    if(body.proposalId!==undefined){
+      if(body.waitId!==undefined||body.userInput!==undefined)return Response.json(failure('invalid_request','a proposal accepts no waiting input'),{status:400})
+      if(typeof body.proposalId!=='string'||!/^proposal-[a-f0-9-]{36}$/.test(body.proposalId))return Response.json(failure('invalid_request','proposalId is invalid'),{status:400})
+      if(body.taskOperation==='dismiss-proposal'){
+        if(body.spec!==undefined||body.task!==undefined)return Response.json(failure('invalid_request','dismiss-proposal accepts no task specification'),{status:400})
+        const dismissed=this.dismissTaskProposal(sessionId,body.proposalId)
+        return Response.json(dismissed,{status:dismissed.ok?200:409})
+      }
+      if(body.taskOperation!=='create'&&body.taskOperation!=='check-proposal'&&body.taskOperation!=='edit-proposal')return Response.json(failure('invalid_request','a proposal can only be confirmed with taskOperation create or dismissed'),{status:400})
+      if(body.spec!==undefined&&body.taskOperation!=='edit-proposal'||body.task!==undefined)return Response.json(failure('invalid_request','proposal confirmation uses the stored original; supply no spec or task'),{status:400})
+      const liveAgent=this.ctx.agents?.get(sessionId)
+      if(!liveAgent)return Response.json(failure('no_live_agent','this Session has no live Agent; start the Session Agent, then confirm the proposal'),{status:409})
+      const binding=await this.tasks.readBinding(sessionId)
+      if(this.closed)return Response.json(failure('connection_stale','the browser control service was unloaded'),{status:409})
+      if(!this.state.connectionsFor(sessionId).some(c=>c.instanceId===body.instanceId&&c.generation===body.connectionGeneration))return Response.json(failure('connection_stale','the panel connection changed while the task binding was checked; confirm again'),{status:409})
+      const currentAgent=this.ctx.agents?.get(sessionId)
+      if(currentAgent!==liveAgent)return Response.json(failure('agent_replaced','the live Agent changed while the task binding was checked; retry from the current Agent'),{status:409})
+      if(binding.kind==='unavailable')return Response.json(failure('task_unavailable',binding.message),{status:409})
+      if(body.taskOperation==='edit-proposal'){
+        const issue=proposalInputIssue(body.spec)
+        if(issue)return Response.json(failure('invalid_request',issue),{status:400})
+        if(binding.kind==='bound'||this.tasks.current(sessionId))return Response.json(failure('task_bound','open the current task'),{status:409})
+        const spec=body.spec as import('./task-spec.ts').ProposalSpec
+        const edited=this.proposals.edit(sessionId,this.tokenOf(currentAgent),body.proposalId,{...spec,origins:spec.origins??[]})
+        return Response.json(edited.ok?success({taskBinding:'absent',taskProposal:edited.value,...proposalGuidance('pending')}):edited,{status:edited.ok?200:409})
+      }
+      if(body.taskOperation==='check-proposal'){
+        const proposal=this.proposals.reconcile(sessionId,this.tokenOf(currentAgent),body.proposalId)
+        const current=this.tasks.current(sessionId)
+        if(current||binding.kind==='bound')return Response.json(success(await this.taskSummary(current??await this.tasks.forSession(sessionId))))
+        if(proposal?.state!=='confirming'||proposal.proposalId!==body.proposalId){
+          return Response.json(success({taskBinding:'absent',taskProposal:proposal,...proposalGuidance(proposal?.state,proposal?.error?.code)}))
+        }
+      }
+      const confirmed=await this.confirmTaskProposal(sessionId,this.tokenOf(currentAgent),body.proposalId)
+      if(!confirmed.ok)return Response.json(confirmed,{status:409})
+      return Response.json(success(await this.taskSummary(confirmed.value)))
+    }
+    if(['dismiss-proposal','check-proposal','edit-proposal'].includes(body.taskOperation))return Response.json(failure('invalid_request','supply the current proposalId'),{status:400})
+    if(body.taskOperation==='create'){
+      const binding=await this.tasks.readBinding(sessionId)
+      if(binding.kind==='unavailable')return Response.json(failure('task_unavailable',binding.message),{status:409})
+    }
     // Stop routing before disk access, including a request with stale task scope.
     const transition=['revise','cancel','finish'].includes(body.taskOperation)
     if(transition){this.taskTransitions.set(sessionId,(this.taskTransitions.get(sessionId)??0)+1);this.state.revoke({sessionId},'task scope or lifecycle changed');this.fileGrants.prune()}
@@ -1038,6 +1284,7 @@ closing: Promise<void> | undefined;
       if (this.closed) return
       this.state.expireIdleConnections(this.config.connectionIdleMs)
       this.fileGrants.prune()
+      this.proposals.prune()
     }, interval)
     timer.unref?.()
     this.idleTimer = () => {
@@ -1057,7 +1304,10 @@ closing: Promise<void> | undefined;
       this.state.close()
       const graphClosed=this.graph.close().then(()=>true,()=>false)
       const filesClosed=this.fileGrants.close()
+      // Every admitted operation owns a terminal result. Clear proposals only
+      // after those operations settle so unload cannot resurrect one.
       await Promise.allSettled([...this.pending])
+      this.proposals.clear()
       await filesClosed
       await this.tasks.close()
       const graphClean=await graphClosed

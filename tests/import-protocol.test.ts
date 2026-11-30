@@ -18,8 +18,8 @@ describe('confirmed file import wire and model interface',()=>{
     assert.equal(resolveConfig({importEvidenceDir:resolve('.cache/private')} ).importEvidenceDir,resolve('.cache/private'))
   })
   it('accepts fractional Host monotonic timestamps without comparing process clocks',()=>assert.equal(validateCommand({...command({kind:'observe',maxChars:8000,maxNodes:400}),deadlineAt:1000.25}).ok,true))
-  it('adds one scoped action within the existing six tools',()=>{
-    const tools=createTools(new BrowserFlowService({agents:{get:()=>undefined},tools:{register:()=>()=>{}}},resolveConfig({})),resolveConfig({}));assert.equal(tools.length,6)
+  it('adds one scoped action within the existing seven tools',()=>{
+    const tools=createTools(new BrowserFlowService({agents:{get:()=>undefined},tools:{register:()=>()=>{}}},resolveConfig({})),resolveConfig({}));assert.equal(tools.length,7)
     const act=tools.find(t=>t.name==='browser_act')
     assert.ok(expectList(expectRecord(expectRecord(present(act).parameters.properties).action).enum).includes('set_file'))
     assert.ok(expectRecord(present(act).parameters.properties).fileGrantId)

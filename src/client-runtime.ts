@@ -1,3 +1,4 @@
+import type {TaskProposalView,TaskBindingState} from './protocol.ts'
 /** Plugin-owned browser transport. The optional panel only observes this runtime. */
 import {
   WEBVIEW_SELECTOR, capToBudget, classifyResult, classifyThrow, hostSupportsPageControl,
@@ -28,12 +29,12 @@ export const CORE=Object.freeze({WEBVIEW_SELECTOR,programFor,identityOf,classify
 export type ClientHelpers=typeof CORE
 export interface BrowserRuntimeSnapshot {
   sessionId:string;supported:boolean;connected:boolean;liveAgent:boolean;pages:DiscoveredPage[]
-  task?:TaskSummary;agent?:AgentSummary;definitions:DefinitionOption[];binding?:BrowserBinding;error?:PanelError;cleanupError?:PanelError;stopped:boolean
+  task?:TaskSummary;taskBinding?:TaskBindingState;taskProposal?:TaskProposalView;agent?:AgentSummary;definitions:DefinitionOption[];binding?:BrowserBinding;error?:PanelError;cleanupError?:PanelError;stopped:boolean
 }
 interface RuntimeBinding extends BrowserBinding {element:GuestElement;url:string;expectedSequence:number;importOwner?:string}
 interface RuntimeSession {
   instanceId:string;generation:number;view:BrowserRuntimeSnapshot;bound?:RuntimeBinding
-  listeners:Set<(value:BrowserRuntimeSnapshot)=>void>;stoppedRuns:Set<string>
+  confirming?:{proposal:TaskProposalView;agent?:string};listeners:Set<(value:BrowserRuntimeSnapshot)=>void>;stoppedRuns:Set<string>
   operations:number; revising:boolean; announced:boolean; controller:AbortController; lostConnection:boolean;mutationVersion:number;polling?:Promise<void>
 }
 export interface BrowserRuntimeOptions {
@@ -250,7 +251,15 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
           ? isTaskSummary(reply.value.task)&&reply.value.task.task.ownerSessionId===row.view.sessionId?reply.value.task:undefined
           : row.view.task
         const changedScope=!!row.view.task&&(!task||!sameRunScope(row.view.task.task,task.task))
-        publish(row,{task,definitions:reply.value.definitions??[],connected:true,liveAgent:reply.value.agent?.id===row.view.sessionId,agent:reply.value.agent??undefined,error:undefined,...(changedScope?{cleanupError:undefined}:{}),stopped:!!task&&isStopped(row,task.task)})
+        let taskProposal=row.view.taskProposal,taskBinding=row.view.taskBinding
+        if(mutationVersion===row.mutationVersion){
+          taskBinding=reply.value.taskBinding??(task?'bound':'absent')
+          const proposal=reply.value.taskProposal
+          if(task||proposal?.state==='failed'&&proposal.proposalId===row.confirming?.proposal.proposalId
+              ||row.confirming&&reply.value.agent&&reply.value.agent.instance!==row.confirming.agent)row.confirming=undefined
+          taskProposal=task?undefined:row.confirming?.proposal??proposal??undefined
+        }
+        publish(row,{task,taskProposal,taskBinding,definitions:reply.value.definitions??[],connected:true,liveAgent:reply.value.agent?.id===row.view.sessionId,agent:reply.value.agent??undefined,error:undefined,...(changedScope?{cleanupError:undefined}:{}),stopped:!!task&&isStopped(row,task.task)})
         adoptBinding(row,reply.value.binding)
         // This Session pumps batches serially; tombstones never outlive this response.
         const dropped=new Set(reply.value.dropped??[])
@@ -346,10 +355,16 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
           publish(row,{task:confirmed.value,stopped:false})
         }
       }
+      if(reply.ok&&(operation==='check-proposal'||operation==='edit-proposal')&&mutationVersion===row.mutationVersion&&reply.value.taskBinding==='absent'){
+        row.mutationVersion+=1
+        row.confirming=undefined
+        publish(row,{taskProposal:reply.value.taskProposal??undefined,taskBinding:'absent'})
+      }
       if(reply.ok&&mutationVersion===row.mutationVersion&&isTaskSummary(reply.value)&&reply.value.task.ownerSessionId===sessionId){
         row.mutationVersion+=1
         const changedScope=!!row.view.task&&!sameRunScope(row.view.task.task,reply.value.task)
-        publish(row,{task:reply.value,...(changedScope?{cleanupError:undefined}:{}),stopped:isStopped(row,reply.value.task)})
+        row.confirming=undefined
+        publish(row,{task:reply.value,taskBinding:'bound',taskProposal:undefined,...(changedScope?{cleanupError:undefined}:{}),stopped:isStopped(row,reply.value.task)})
       }
       if(reply.ok&&route===ROUTES.files){
         if(mutationVersion===row.mutationVersion&&reply.value.binding)adoptBinding(row,reply.value.binding)
@@ -360,11 +375,33 @@ export function createBrowserRuntime(options:BrowserRuntimeOptions={}):BrowserRu
   }
   const request=async(sessionId:string,route:string,operation:string,fields:Record<string,unknown>)=>{
     const row=rowFor(sessionId)
+    const confirming=route===ROUTES.task&&operation==='create'&&typeof fields.proposalId==='string'
+    if(route===ROUTES.task&&row.confirming&&(operation==='create'||operation==='dismiss-proposal'))return runtimeError('proposal_busy','Check the current task while confirmation is pending')
+    const proposal=row.view.taskProposal
+    if(confirming){
+      if(!proposal||proposal.proposalId!==fields.proposalId||proposal.state!=='pending')return runtimeError('proposal_expired','Read the current proposal')
+      row.confirming={proposal:{...proposal,state:'confirming',nextAction:'check_creation'},agent:row.view.agent?.instance}
+      publish(row,{taskProposal:row.confirming.proposal})
+    }
     const revising=route===ROUTES.task&&operation==='revise'
     if(revising&&row.revising)return runtimeError('task_busy','a scope revision is already pending')
     if(revising)row.revising=true
     row.operations+=1
-    try{return await operate(row,route,operation,fields)}
+    try{
+      const reply=await operate(row,route,operation,fields)
+      if(confirming&&!reply.ok&&row.confirming?.proposal.proposalId===fields.proposalId){
+        if(['connection_lost','protocol_violation','internal','proposal_busy','connection_stale'].includes(reply.error.code)){
+          return runtimeError('proposal_result_pending','Check the current task before creating another')
+        }
+        row.confirming=undefined
+        publish(row,{taskProposal:proposal})
+      }
+      if(reply.ok&&operation==='dismiss-proposal'&&row.view.taskProposal?.proposalId===fields.proposalId){
+        row.mutationVersion+=1
+        publish(row,{taskProposal:undefined})
+      }
+      return reply
+    }
     finally{
       row.operations-=1
       if(revising)row.revising=false

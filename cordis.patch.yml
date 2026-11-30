@@ -29,3 +29,5 @@
         graphTerminateGraceMs: 1000
         graphColdRounds: 6
         graphMinGroup: 2
+        taskProposalTtlMs: 600000
+        taskProposalLimit: 128

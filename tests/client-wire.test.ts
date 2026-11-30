@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {decodePanelReply,isFilePreview} from '../src/client-wire.ts'
+import {isTaskProposal,decodePanelReply,isFilePreview} from '../src/client-wire.ts'
 import {TASK,TASK_VIEW} from './helpers/task-scope.ts'
 
 test('panel decodes the existing unbound and bound poll responses',()=>{
@@ -32,4 +32,14 @@ test('passes only the Host page choices from a file-target ambiguity to the pane
  const page={pageId:'second',title:'Second page',url:'https://example.test'}
  const result=decodePanelReply({ok:false,error:{code:'page_ambiguous',message:'Select a page',details:{pages:[{...page,privateField:true}]}}})
  assert.deepEqual(result.error?.pages,[page])
+})
+
+test('panel decodes only bounded proposals and rejects protocol v4',()=>{
+  const proposal={proposalId:'proposal-00000000-0000-0000-0000-000000000001',goal:'Review',origins:['https://example.test'],expiresAt:'2026-11-08T12:00:00.000Z',state:'pending'}
+  assert.equal(isTaskProposal(proposal),true)
+  assert.equal(decodePanelReply({ok:true,value:{protocolVersion:5,task:null,taskBinding:'absent',taskProposal:proposal}}).ok,true)
+  assert.equal(decodePanelReply({ok:true,value:{protocolVersion:4,task:null}}).ok,false)
+  assert.equal(isTaskProposal({...proposal,origins:[]}),true)
+  for(const patch of [{state:'created'},{state:['failed']},{goal:'   '},{criteria:['  ']},{constraints:[7]},{origins:['https://example.test/path']},{proposalId:'other'}])assert.equal(isTaskProposal({...proposal,...patch}),false)
+  for(const patch of [{taskBinding:'unknown'},{taskBinding:['unavailable']},{taskProposal:{...proposal,goal:'   '}}])assert.equal(decodePanelReply({ok:true,value:{protocolVersion:5,...patch}}).ok,false)
 })

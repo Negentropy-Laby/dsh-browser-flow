@@ -1,6 +1,8 @@
 export type TaskScope = import("./task-scope.ts").TaskScope;
 export type RunScope = import("./task-scope.ts").RunScope;
 export type Manifest = {
+    directPage?: string;
+    requestHistory?: import('./request-source.ts').RequestHistory;
     schemaVersion?: number;
     scope: TaskScope;
     runId: import("./task-scope.ts").RunId;
@@ -23,7 +25,15 @@ export type TaskEvent = {
     data: Record<string, unknown>;
     hash: string;
 };
+export interface ProposalStart {
+    proposalId: string;
+    taskId: string;
+    runId: string;
+    state: 'unknown' | 'manual' | 'notified';
+    observedBy?: object;
+}
 export type TaskData = {
+    proposalStart?: ProposalStart;
     derivedIndex?: import("./task-exploration.ts").TaskDerivedIndex;
     manifest: Manifest;
     snapshot?: import("./task-definitions.ts").DefinitionSnapshot;
@@ -48,6 +58,16 @@ export type TaskData = {
 export type TaskAccess = {
     readonly scope: TaskScope;
     readonly run: RunScope;
+};
+/** Read-only binding result for proposal admission and panel recovery. */
+export type BindingRead = {
+    kind: 'absent';
+} | {
+    kind: 'bound';
+    taskId: string;
+} | {
+    kind: 'unavailable';
+    message: string;
 };
 /** Profile-owned task store. Durable ownership never grants page control or replays commands. */
 import { taskView } from './task-projections.ts';
@@ -99,13 +119,30 @@ export declare class TaskStore {
     /** @template T @param {() => Promise<T>} operation - serialized mutation. @returns {Promise<T>} operation result. */
     serial<T>(operation: () => Promise<T>): Promise<T>;
     /** @param {string} sessionId - caller's verified Session. @param {unknown} raw - user task declaration. @returns {Promise<TaskAccess>} newly created task, permanently owned by this Session. */
-    create(sessionId: string, raw: unknown): Promise<TaskAccess>;
+    create(sessionId: string, raw: unknown, proposalId?: string, requestHistory?: import('./request-source.ts').RequestHistory, direct?: {
+        page: string;
+        admit: () => boolean;
+    }): Promise<TaskAccess>;
+    /** Only the original creator may dispatch. Recovered confirmations only read these receipts. */
+    deliverProposal(access: TaskAccess, notify: () => boolean): Promise<void>;
+    /** Load receipt files solely for display and idempotent acknowledgement after restart. */
+    private readProposalStart;
     /** @param {TaskData} data - owned data. @returns {TaskAccess} unforgeable in-process capability. */
     access(data: TaskData): TaskAccess;
     /** @param {string} sessionId - actual caller. @param {unknown} [requested] - optional scope to compare, never an authority source. @returns {Promise<TaskAccess>} verified current ownership. */
     forSession(sessionId: string, requested?: unknown): Promise<TaskAccess>;
     /** @param {string} sessionId - verified Session. @returns {TaskAccess | undefined} current in-memory binding; use forSession to recover after restart. */
     current(sessionId: string): TaskAccess | undefined;
+    /**
+     * Read one Session's durable binding without initializing the writer store.
+     *
+     * Proposal admission must not create the task directory, writer host marker
+     * or file lock. A visible registry is authoritative: a missing task directory
+     * or an unreadable registry is `unavailable`, never `absent`.
+     * @param {string} sessionId - verified caller Session.
+     * @returns {Promise<BindingRead>} binding state without a write.
+     */
+    readBinding(sessionId: string): Promise<BindingRead>;
     /** @param {TaskAccess} access - store-issued capability. @param {boolean} [write] - operation can change a page or file authority. @returns {TaskData} private data available only after full verification. */
     openTask(access: TaskAccess, write?: boolean): TaskData;
     /** @param {TaskAccess} access - verified task. @param {string} url - actual page address. @returns {void} allowed source with supported adapter version. */
