@@ -51,3 +51,7 @@ Agent 通过 `check_evidence` 提供有界、绑定原始快照的结构化断�
 旧定义任务保持“固定说明 + 模型逐步编排 + 代码校验”及其既有停止边界，不自动改为新模式。新任务不按域名切回旧适配器。具体站点知识、原件、配置、日志与验收回执均在忽略目录保留；公开交付仅包含通用能力、必要运行产物、说明和合成测试。
 
 技术验收、真实模型自主探索、正常 Desktop Session 接线和真实业务验收分别记录并绑定同一候选。P2/P3 展示、跨任务共享及辅助工具不阻塞本轮 P0/P1 能力。
+
+### Original request and reviewed versions
+
+The Host links a proposal to the single owner message recorded in the same Harness turn as the tool call. The link contains the Session, message, RPC and journal sequence identifiers. Ambiguous messages, synthetic follow-ups and hosts without the event reader leave the source empty. The task overview exposes `requestHistoryRef`. Read that reference through `browser_observe(view="task", ref="request:history")` to inspect the original proposal and saved edits through confirmation. The task retains the reviewed specifications after a Host restart.

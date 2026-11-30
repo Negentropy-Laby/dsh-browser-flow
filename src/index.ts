@@ -1,3 +1,4 @@
+import {resolveRequest} from './request-source.ts'
 import {FileGrantCollection} from './file-grants.ts'
 import {taskAsset} from './task-exploration.ts'
 import {taskFileMode} from './task-scope.ts'
@@ -13,10 +14,12 @@ export type LiveAgent = {
     followup?:(message:ProposalMessage)=>void;
     status?:string;
     id: string;
-    session?: { id?:string; vars?: Record<string, unknown> };
+    session?: { id?:string; vars?: Record<string, unknown>; snapshotEvents?:()=>readonly unknown[] };
 };
 export type ToolExec = {
     agent?: LiveAgent | undefined;
+    callId?:string;
+    rootCallId?:string;
     signal: AbortSignal;
 };
 export type FetchRoute = {
@@ -56,6 +59,7 @@ export type ResolvedCaller = {
     agent: LiveAgent;
     sessionId: string;
     agentInstanceToken: string;
+    callId?:string;
 };
 export type ControlStore = ReturnType<typeof createControlState>;
 
@@ -220,7 +224,7 @@ closing: Promise<void> | undefined;
    * @param {ToolExec} exec - tool execution context.
    * @returns  caller verdict.
    */
-  resolveCaller(exec: Pick<ToolExec,'agent'> & Partial<Pick<ToolExec,'signal'>>) {
+  resolveCaller(exec: Pick<ToolExec,'agent'> & Partial<Pick<ToolExec,'signal'|'callId'|'rootCallId'>>) {
     const agent = exec?.agent
     if (agent === undefined || agent === null) {
       return failure('no_live_agent', 'this tool runs only inside an Agent turn; start the Session\'s Agent first')
@@ -233,7 +237,7 @@ closing: Promise<void> | undefined;
     if (registered !== agent) {
       return failure('agent_mismatch', 'the calling Agent is not the registered live Agent for this Session')
     }
-    return success({ agent, sessionId, agentInstanceToken: this.tokenOf(agent) })
+    return success({ agent, sessionId, agentInstanceToken: this.tokenOf(agent),callId:exec.rootCallId??exec.callId })
   }
 
   /**
@@ -280,9 +284,11 @@ closing: Promise<void> | undefined;
     if (binding.kind === 'unavailable') {
       return failure('task_unavailable', binding.message)
     }
+    const session=caller.agent.session
+    const request=session?.id===caller.sessionId&&caller.callId?resolveRequest(caller.sessionId,caller.callId,session.snapshotEvents?.()??[]):undefined
     return this.proposals.propose(caller.sessionId, caller.agentInstanceToken, {
       ...value,origins:value.origins??[],
-    })
+    },request?.source)
   }
 
   /**
@@ -294,8 +300,8 @@ closing: Promise<void> | undefined;
    */
   async confirmTaskProposal(sessionId: string, agentToken: string, proposalId: string): Promise<Result<import('./task-store.ts').TaskAccess>> {
     const agent=this.ctx.agents?.get(sessionId)
-    const receipt = await this.proposals.confirm(sessionId, agentToken, proposalId, async spec=>{
-      const access=await this.tasks.create(sessionId,spec,proposalId)
+    const receipt = await this.proposals.confirm(sessionId, agentToken, proposalId, async (spec,history)=>{
+      const access=await this.tasks.create(sessionId,spec,proposalId,history)
       await this.tasks.deliverProposal(access,()=>{
         if(this.closed||this.taskTransitions.has(sessionId)||!agent?.followup||this.ctx.agents?.get(sessionId)!==agent||this.tokenOf(agent)!==agentToken)return false
         const message:ProposalMessage={id:randomUUID(),role:'user',source:{kind:'user'},content:[{type:'text',text:
@@ -356,7 +362,7 @@ closing: Promise<void> | undefined;
     const actor=this.ctx.agents?.get(access.scope.ownerSessionId)
     if(start&&actor?.status!=='running')start.observedBy=undefined
     const delivery=start?.runId===access.run.runId?(start.state==='notified'&&actor&&start.observedBy===actor?'running':start.state):undefined
-    return {...(delivery?{proposalDelivery:delivery}:{}),task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
+    return {requestSource:data.manifest.requestHistory?.source??null,requestHistoryRef:data.manifest.requestHistory?'request:history':null,...(delivery?{proposalDelivery:delivery}:{}),task:access.run,state:data.readOnly?'read_only':data.blocked?'write_blocked':data.waiting&&data.state==='active'?'awaiting_user':data.state,contextVersion:data.events.length,goal:data.manifest.goal,origins:data.manifest.origins,adapter:data.manifest.adapter,fileMode:taskFileMode(data.manifest),
       definition:data.manifest.definitionId ? {id:data.manifest.definitionId,version:data.manifest.definitionVersion,digest:data.manifest.definitionDigest} : null,
       workflow:workflow ? {id:workflow.id,stopBoundary:workflow.stopBoundary} : null,
       ...(exploration?{exploration,assetCoverage:exploration.assetCoverage,usage:'Read graph_overview; add_intent; claim_intent; observe/act; check_evidence; record_fact; finish_intent; prove_goal. Intent is an exploration direction, not a click. Business interpretation is Agent-authored.'}:{}),

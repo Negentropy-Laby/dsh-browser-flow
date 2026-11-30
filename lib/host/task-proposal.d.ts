@@ -1,3 +1,4 @@
+import type { RequestHistory, RequestSource } from './request-source.ts';
 import { type Result, type TaskProposalView } from './protocol.ts';
 import { type ProposalSpec } from './task-spec.ts';
 import type { TaskAccess } from './task-store.ts';
@@ -37,7 +38,7 @@ export declare class TaskProposalStore {
      * @param input - validated goal and origins.
      * @returns Proposal identity, or a named refusal.
      */
-    propose(sessionId: string, agentToken: string, input: TaskProposalInput): Result<TaskProposalAccepted>;
+    propose(sessionId: string, agentToken: string, input: TaskProposalInput, source?: RequestSource): Result<TaskProposalAccepted>;
     /**
      * Read the proposal visible to one exact Agent instance.
      * @param sessionId - panel Session.
@@ -58,7 +59,7 @@ export declare class TaskProposalStore {
      * @param create - existing TaskStore create operation.
      * @returns Created task, an already-created result, or a refusal.
      */
-    confirm(sessionId: string, agentToken: string, proposalId: string, create: (spec: TaskProposalInput) => Promise<TaskAccess>): Promise<Result<string>>;
+    confirm(sessionId: string, agentToken: string, proposalId: string, create: (spec: TaskProposalInput, history: RequestHistory) => Promise<TaskAccess>): Promise<Result<string>>;
     /**
      * Dismiss one pending proposal without touching a task or page control.
      * @param sessionId - current panel Session.

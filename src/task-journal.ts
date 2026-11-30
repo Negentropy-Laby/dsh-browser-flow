@@ -1,3 +1,4 @@
+import {validRequestHistory} from './request-source.ts'
 import {isRecord as taskRecord} from './object.ts'
 /** Versioned disk vocabulary. Unknown events cannot be interpreted as harmless history. */
 import { validRunScope, sameRunScope } from './task-scope.ts'
@@ -26,6 +27,7 @@ export function validTaskManifest(raw: unknown,legacy: boolean=false) : raw is i
     || !taskRecord(raw.scope) || !validRunScope({...raw.scope,runId:raw.runId,workflowRef:raw.workflowRef}) || !text(raw.goal,2000)
     || !conditions(raw.constraints) || !conditions(raw.criteria) || !validOrigins(raw.origins,raw.adapter==='generic'&&raw.definitionId===undefined)
     || !['generic','bjrsj'].includes(String(raw.adapter)) || raw.adapterVersion!==1)return false
+  if(raw.requestHistory!==undefined&&!validRequestHistory(raw.requestHistory,String(raw.scope.ownerSessionId)))return false
   if((raw.schemaVersion===2||raw.schemaVersion===3) && (!(raw.adapter==='generic'&&raw.workflowRef==='exploration')||!String(raw.goal).trim()||(raw.criteria as string[]).some(c=>!c.trim())))return false
   if(raw.adapter==='bjrsj' && !['navigation','import'].includes(String(raw.workflowRef)))return false
   return raw.definitionId===undefined || (text(raw.definitionId,100)&&text(raw.definitionVersion,100)&&typeof raw.definitionDigest==='string'&&/^[a-f0-9]{64}$/.test(raw.definitionDigest))
@@ -43,6 +45,7 @@ export function validTaskEvent(type: string,row: Record<string, unknown>,manifes
     const next=row.manifest,current=manifest
     return validTaskManifest(next) && next.scope.profileId===current.scope.profileId && next.scope.taskId===current.scope.taskId
       && next.scope.ownerSessionId===current.scope.ownerSessionId && next.scope.scopeRevision===current.scope.scopeRevision+1
+      && JSON.stringify(next.requestHistory)===JSON.stringify(current.requestHistory)
       && next.schemaVersion===current.schemaVersion && next.runId!==current.runId && next.adapter===current.adapter && next.adapterVersion===current.adapterVersion && next.definitionDigest===current.definitionDigest
   }
   if(!validRunScope(row.run) || !sameRunScope(row.run,{...manifest.scope,runId:manifest.runId,workflowRef:manifest.workflowRef}))return false

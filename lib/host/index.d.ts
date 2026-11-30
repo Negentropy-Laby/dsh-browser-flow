@@ -16,10 +16,13 @@ export type LiveAgent = {
     session?: {
         id?: string;
         vars?: Record<string, unknown>;
+        snapshotEvents?: () => readonly unknown[];
     };
 };
 export type ToolExec = {
     agent?: LiveAgent | undefined;
+    callId?: string;
+    rootCallId?: string;
     signal: AbortSignal;
 };
 export type FetchRoute = {
@@ -61,6 +64,7 @@ export type ResolvedCaller = {
     agent: LiveAgent;
     sessionId: string;
     agentInstanceToken: string;
+    callId?: string;
 };
 export type ControlStore = ReturnType<typeof createControlState>;
 import { TaskStore } from './task-store.ts';
@@ -132,7 +136,7 @@ export declare class BrowserFlowService {
      * @param {ToolExec} exec - tool execution context.
      * @returns  caller verdict.
      */
-    resolveCaller(exec: Pick<ToolExec, 'agent'> & Partial<Pick<ToolExec, 'signal'>>): {
+    resolveCaller(exec: Pick<ToolExec, 'agent'> & Partial<Pick<ToolExec, 'signal' | 'callId' | 'rootCallId'>>): {
         ok: false;
         error: {
             code: string;
@@ -145,6 +149,7 @@ export declare class BrowserFlowService {
             agent: LiveAgent;
             sessionId: string;
             agentInstanceToken: string;
+            callId: string | undefined;
         };
     };
     /**
@@ -455,6 +460,8 @@ export declare class BrowserFlowService {
             stopBoundary: string;
         } | null;
         proposalDelivery?: string | undefined;
+        requestSource: import("./request-source.ts").RequestSource | null;
+        requestHistoryRef: string | null;
     } | {
         businessVerdict: string;
         writeBlocked: boolean;
@@ -688,6 +695,8 @@ export declare class BrowserFlowService {
             stopBoundary: string;
         } | null;
         proposalDelivery?: string | undefined;
+        requestSource: import("./request-source.ts").RequestSource | null;
+        requestHistoryRef: string | null;
     }>;
     /** @param {ResolvedCaller} caller - tool caller. @param  result - owned canonical result. @returns  task identity/state attached without reading any other task. */
     annotate<T extends object>(caller: ResolvedCaller, result: Result<T>): {

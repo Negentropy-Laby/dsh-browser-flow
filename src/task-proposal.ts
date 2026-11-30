@@ -1,3 +1,4 @@
+import type {RequestHistory, RequestSource} from './request-source.ts'
 import { randomUUID } from 'node:crypto'
 import { failure, success, type Result, type TaskProposalView } from './protocol.ts'
 import {validProposalFields, type ProposalSpec} from './task-spec.ts'
@@ -18,6 +19,7 @@ interface ProposalEntry extends ProposalSpec {
   expiresAt: number
   displayExpiresAt: number
   state: 'pending' | 'confirming' | 'created' | 'failed' | 'dismissed'
+  history:RequestHistory
   taskId?: string
   error?: { code: string; message: string }
   operation?: Promise<Result<string>>
@@ -87,7 +89,7 @@ export class TaskProposalStore {
    * @param input - validated goal and origins.
    * @returns Proposal identity, or a named refusal.
    */
-  propose(sessionId: string, agentToken: string, input: TaskProposalInput): Result<TaskProposalAccepted> {
+  propose(sessionId: string, agentToken: string, input: TaskProposalInput, source?:RequestSource): Result<TaskProposalAccepted> {
     this.prune()
     const currentId = this.bySession.get(sessionId)
     if (currentId !== undefined) {
@@ -98,7 +100,7 @@ export class TaskProposalStore {
       }
       else if (current !== undefined && (current.state === 'dismissed' || current.state === 'failed')) this.remove(current)
       else if (current !== undefined && current.state !== 'created') {
-        if (current.goal === input.goal && sameOrigins(current.origins, input.origins)
+        if (current.history.source?.messageId===source?.messageId && current.goal === input.goal && sameOrigins(current.origins, input.origins)
           && JSON.stringify(current.criteria)===JSON.stringify(input.criteria??[])
           && JSON.stringify(current.constraints)===JSON.stringify(input.constraints??[])) {
           return success(this.accepted(current))
@@ -116,12 +118,14 @@ export class TaskProposalStore {
       proposalId: `proposal-${randomUUID()}`,
       sessionId,
       agentToken,
+      history:{source:source??null,versions:[]},
       ...storedSpec(input),
       createdAt: at,
       expiresAt: at + this.ttlMs,
       displayExpiresAt: wallAt + this.ttlMs,
       state: 'pending',
     }
+    entry.history.versions.push({proposalId:entry.proposalId,spec:storedSpec(entry)})
     this.entries.set(entry.proposalId, entry)
     this.bySession.set(sessionId, entry.proposalId)
     return success(this.accepted(entry))
@@ -155,8 +159,11 @@ export class TaskProposalStore {
     const prior=this.view(sessionId,agentToken)
     if(prior?.proposalId!==proposalId||prior.state!=='pending')return failure('proposal_expired','read the current proposal before editing')
     const entry=this.entries.get(proposalId)!
+    if(entry.history.versions.length>=32)return failure('proposal_limit','dismiss this draft to start a new edit history')
     Object.assign(entry,storedSpec(spec))
-    return success({...prior,...storedSpec(entry),proposalId:this.replaceId(entry)})
+    const nextId=this.replaceId(entry)
+    entry.history.versions.push({proposalId:nextId,spec:storedSpec(entry)})
+    return success({...prior,...storedSpec(entry),proposalId:nextId})
   }
 
   /** Fence a confirmation that has not started. A confirming operation already owns creation. */
@@ -186,7 +193,7 @@ export class TaskProposalStore {
     sessionId: string,
     agentToken: string,
     proposalId: string,
-    create: (spec: TaskProposalInput) => Promise<TaskAccess>,
+    create: (spec: TaskProposalInput, history:RequestHistory) => Promise<TaskAccess>,
   ): Promise<Result<string>> {
     this.prune()
     const entry = this.entries.get(proposalId)
@@ -209,7 +216,11 @@ export class TaskProposalStore {
     }
     entry.state = 'confirming'
     const operation = Promise.resolve()
-      .then(() => create(storedSpec(entry)))
+      .then(() => {
+        const history=structuredClone(entry.history)
+        if(history.versions.at(-1)?.proposalId!==proposalId)history.versions.push({proposalId,spec:storedSpec(entry)})
+        return create(storedSpec(entry),history)
+      })
       .then(
         (access): Result<string> => {
           entry.state = 'created'

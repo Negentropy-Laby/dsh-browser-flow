@@ -454,3 +454,42 @@ it('does not release a pending confirmation while storage cannot be checked',asy
   finally{service.tasks.readBinding=read}
   assert.notEqual((await post('check-proposal',{proposalId})).value.taskProposal.proposalId,proposalId)
 })
+
+function sourceTurn(text:string,callId='call-1') {
+  return [
+    {type:'turn/start',seq:1,data:{}},
+    {type:'user/message',seq:2,data:{id:'message-1',role:'user',source:{kind:'user',rpcId:'request-1'},content:[{type:'text',text}]}},
+    {type:'tool/call',seq:3,data:{callId}},
+  ]
+}
+
+it('recovers the owner message and each reviewed spec from the durable task',async t=>{
+  const {agent,ctx,root,tools,service,post}=await proposalPanel(t)
+  Object.assign(agent.session,{snapshotEvents:()=>sourceTurn('Review the report')})
+  const tool=tools.get('browser_task_propose')!
+  const proposed=await tool.execute({goal:'Review report'},{agent,signal:new AbortController().signal,callId:'call-1'})
+  assert.ok(proposed.ok)
+  const id=(proposed.value as TaskProposalAccepted).proposalId
+  const edited=await post('edit-proposal',{proposalId:id,spec:{goal:'Check report totals',criteria:['Read totals']}})
+  assert.ok(edited.ok)
+  const finalId=edited.value.taskProposal.proposalId
+  assert.ok((await post('create',{proposalId:finalId})).ok)
+  await service.close()
+  const reopened=new BrowserFlowService(ctx,resolveConfig({localTasksDir:join(root,'tasks')}))
+  try{
+    const access=await reopened.tasks.forSession(agent.id)
+    const history=reopened.tasks.openTask(access).manifest.requestHistory
+    assert.deepEqual(history?.source,{sessionId:agent.id,messageId:'message-1',rpcId:'request-1',seq:2})
+    assert.deepEqual(history?.versions.map(v=>[v.proposalId,v.spec.goal]),[[id,'Review report'],[finalId,'Check report totals']])
+    assert.match(JSON.stringify(await reopened.tasks.detail(access,'request:history',0,16000)),/Check report totals/)
+  }finally{await reopened.close()}
+})
+
+it('never infers an owner request from a synthetic, ambiguous, stale or different call',async()=>{
+  const {resolveRequest}=await import('../src/request-source.ts')
+  const [start,msg,call]=sourceTurn('Review the report')
+  for(const events of [[start,msg,msg,call],[start,call,msg],[start,msg,call,{type:'turn/end',data:{}}],[start,msg,{...call,data:{callId:'another'}}],
+    [start,{...msg,data:{...msg.data,source:{kind:'user'}}},call],[start,{...msg,data:{...msg.data,source:{kind:'user',principal:'other',rpcId:'request-1'}}},call]]){
+    assert.equal(resolveRequest('session-1','call-1',events),undefined)
+  }
+})

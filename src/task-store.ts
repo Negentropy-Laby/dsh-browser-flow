@@ -4,6 +4,7 @@ import {DerivedCache,immutableValue} from './derived-cache.ts'
 export type TaskScope = import("./task-scope.ts").TaskScope;
 export type RunScope = import("./task-scope.ts").RunScope;
 export type Manifest = {
+    requestHistory?:import('./request-source.ts').RequestHistory;
     schemaVersion?: number;
     scope: TaskScope;
     runId: import("./task-scope.ts").RunId;
@@ -233,7 +234,7 @@ tail: Promise<void>;
     return result
   }
   /** @param {string} sessionId - caller's verified Session. @param {unknown} raw - user task declaration. @returns {Promise<TaskAccess>} newly created task, permanently owned by this Session. */
-  async create(sessionId: string,raw: unknown,proposalId?:string) : Promise<TaskAccess> {
+  async create(sessionId: string,raw: unknown,proposalId?:string,requestHistory?:import('./request-source.ts').RequestHistory) : Promise<TaskAccess> {
     await this.initialize()
     return this.serial(async()=>{
       if (this.closed || !this.writable || !this.root || !this.runtime || !this.profileId) throw new TaskError('task_unavailable','task storage is closed')
@@ -255,7 +256,7 @@ tail: Promise<void>;
       if (!validOrigins(origins,!snapshot) || (snapshot && raw.origins !== undefined)) throw new TaskError('invalid_request','task scope accepts exact HTTP(S) origins; omit it for this Session’s ordinary web pages')
       const taskId=('task-'+randomUUID() as import('./task-scope.ts').TaskId)
       const scope={profileId:this.profileId,taskId,ownerSessionId:sessionId,scopeRevision:1}
-       const manifest: Manifest={schemaVersion:(!snapshot&&raw.workflowRef!=='generic')?EXPLORATION_FORMAT_VERSION:TASK_FORMAT_VERSION,scope,runId:('run-'+randomUUID() as import('./task-scope.ts').RunId),workflowRef:workflow?.id ?? (raw.workflowRef==='generic'?'generic':'exploration'),goal:raw.goal,constraints:((raw.constraints ?? []) as string[]),criteria:((raw.criteria ?? []) as string[]),origins:[...origins],adapter:snapshot?.definition.adapter ?? 'generic',adapterVersion:1,
+       const manifest: Manifest={...(requestHistory?{requestHistory}:{}),schemaVersion:(!snapshot&&raw.workflowRef!=='generic')?EXPLORATION_FORMAT_VERSION:TASK_FORMAT_VERSION,scope,runId:('run-'+randomUUID() as import('./task-scope.ts').RunId),workflowRef:workflow?.id ?? (raw.workflowRef==='generic'?'generic':'exploration'),goal:raw.goal,constraints:((raw.constraints ?? []) as string[]),criteria:((raw.criteria ?? []) as string[]),origins:[...origins],adapter:snapshot?.definition.adapter ?? 'generic',adapterVersion:1,
         ...(snapshot?{definitionId:snapshot.definition.id,definitionDigest:snapshot.digest,definitionVersion:snapshot.definition.version}:{})}
       const dir=join(this.runtime,'tasks',taskId)
       const registry=join(this.runtime,'registry',hash(sessionId)+'.json')
@@ -1008,6 +1009,7 @@ tail: Promise<void>;
       currentProjection=graphProjectionId(graphHash(JSON.stringify([position,value,data.evidenceIssues??[]])))
       if((offset>0&&!projectionId)||(projectionId!==undefined&&projectionId!==currentProjection))throw new TaskError('task_not_bound','coverage changed or identity is missing; restart detail at offset zero')
     }
+    else if(id==='request:history')value=data.manifest.requestHistory??{source:null,versions:[]}
     else if(id==='goal')value={...(data.manifest.schemaVersion===3?{constraintSources:constraintSources(data)}:{}),goal:data.manifest.goal,constraints:data.manifest.constraints,criteria:data.manifest.criteria,source:'user_declared'}
     else if(definitionName!==undefined)value={name:definitionName,text:data.snapshot!.files[definitionName],source:'definition_snapshot',digest:data.manifest.definitionDigest}
     else {
