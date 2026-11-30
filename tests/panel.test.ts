@@ -354,6 +354,70 @@ describe('task proposal confirmation',()=>{
       browser.restore()
     }
   })
+  it('rejects the old confirm button after saving an edit and confirms the reviewed replacement', async () => {
+    const sessionId = 'session-1'
+    const original = {
+      proposalId: 'proposal-00000000-0000-0000-0000-000000000001',
+      goal: 'Review the orders', criteria: ['List the orders'], constraints: [], origins: [],
+      expiresAt: new Date(Date.now() + 600_000).toISOString(), state: 'pending',
+    }
+    const replacement = {
+      ...original, proposalId: 'proposal-00000000-0000-0000-0000-000000000002',
+      criteria: ['List each order and its status'],
+    }
+    const saved = deferred<unknown>()
+    const browser = fakeBrowser({desktop: {protocolVersion: 1}, responses: {
+      [ROUTES.poll]: {ok: true, value: {protocolVersion: 5, task: null, taskBinding: 'absent',
+        taskProposal: original, commands: [], agent: {id: sessionId, instance: 'agent-a'}}},
+      [ROUTES.task]: saved.promise,
+    }})
+    const harness = createReactHarness()
+    const Panel = createPanel({React: harness.React, t: key => COPY.en[key], ui: fixturePanelUi(harness.React), runtime: browser.runtime})
+    const view = () => harness.render(Panel, {sessionId})
+    const button = (action: string) => {
+      const node = present(find(view(), row => row.props['data-browser-flow-action'] === action))
+      assert.equal(node.props.disabled, false)
+      return node.props.onClick as () => void
+    }
+    const taskRequests = () => browser.calls.filter(call => call.route === ROUTES.task).map(call => call.body)
+    let cleanups: (() => void)[] = []
+    try {
+      view()
+      cleanups = harness.runEffects()
+      await browser.runtime.ensureSession(sessionId)
+      const oldConfirm = button('proposal-confirm')
+      button('proposal-edit')()
+      const field = present(find(view(), row => row.props['aria-label'] === COPY.en.proposalCriteria + ' 1'))
+      const changeCriterion = field.props.onChange as (event: {target: {value: string}}) => void
+      changeCriterion({target: {value: replacement.criteria[0]}})
+      button('proposal-save')()
+
+      const [edit] = taskRequests()
+      assert.equal(edit?.taskOperation, 'edit-proposal')
+      assert.equal(edit.proposalId, original.proposalId)
+      assert.deepEqual(expectRecord(edit.spec).criteria, replacement.criteria)
+      saved.resolve({ok: true, value: {taskBinding: 'absent', taskProposal: replacement}})
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.ok(find(view(), row => row.children.includes(replacement.criteria[0])))
+
+      browser.responses.set(ROUTES.task, {ok: true, value: TASK_VIEW})
+      oldConfirm()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.deepEqual(taskRequests().map(body => body.taskOperation), ['edit-proposal'])
+      assert.ok(find(view(), row => row.children.includes(COPY.en.proposalChanged)))
+
+      button('proposal-confirm')()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      const requests = taskRequests()
+      assert.deepEqual(requests.map(body => body.taskOperation), ['edit-proposal', 'create'])
+      assert.equal(requests[1].proposalId, replacement.proposalId)
+      assert.equal(Object.hasOwn(requests[1], 'spec'), false)
+    } finally {
+      for (const cleanup of cleanups) cleanup()
+      browser.restore()
+    }
+  })
+
   it('keeps a dismissed proposal hidden when a poll returns its earlier state', async () => {
     const session = 'session-1'
     const proposalId = 'proposal-00000000-0000-0000-0000-000000000001'
