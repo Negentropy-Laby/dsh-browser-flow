@@ -21,6 +21,25 @@ jobs:
           go-version: 1.26.5
           cache: false
       - run: npm ci
+      - name: Check private task storage on the runner
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP ('browser-flow-acl-' + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $probe | Out-Null
+          $env:BROWSER_FLOW_CI_PROBE = $probe
+          node --input-type=module -e "import {privateDirectory} from './lib/host/file-core.js'; await privateDirectory(process.env.BROWSER_FLOW_CI_PROBE)"
+          if ($LASTEXITCODE -ne 0) {
+            $acl = Get-Acl -LiteralPath $probe
+            Write-Host "Protected DACL: $($acl.AreAccessRulesProtected)"
+            $acl.Access | Format-Table IdentityReference, FileSystemRights, AccessControlType, InheritanceFlags, PropagationFlags, IsInherited
+            $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            & icacls.exe $probe '/inheritance:r' '/grant:r' "*${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+            (Get-Acl -LiteralPath $probe).Access | Format-Table IdentityReference, FileSystemRights, AccessControlType, InheritanceFlags, PropagationFlags, IsInherited
+            throw 'The runner could not establish private storage'
+          }
       - name: Verify Browser Flow
         env:
           TEMP: ${{ runner.temp }}
