@@ -70,7 +70,7 @@ export function createTools(service: ToolService, config: import('./config.ts').
       const result=await execute(args,exec)
       if(!service.annotate)return result
       const caller=service.resolveCaller(exec)
-      return caller.ok && service.annotate ? service.annotate(caller.value,result) : result
+      return caller.ok ? service.annotate(caller.value,result) : {...caller,nextAction:'blocked' as const,reason:caller.error.code}
     }}
   })
 }

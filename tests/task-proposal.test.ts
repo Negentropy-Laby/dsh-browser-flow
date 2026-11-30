@@ -130,6 +130,8 @@ describe('task proposal confirmation', () => {
     const first = store.confirm('session-1', 'agent-a', proposed.value.proposalId, async () => { creates += 1; return gate })
     const second = store.confirm('session-1', 'agent-a', proposed.value.proposalId, async () => { creates += 1; return gate })
     assert.equal(store.view('session-1', 'agent-a')?.state, 'confirming')
+    const repeat=store.propose('session-1','agent-a',input())
+    assert.ok(repeat.ok);assert.equal(repeat.value.nextAction,'check_creation')
     release(access)
     const [left, right] = await Promise.all([first, second])
     assert.equal(left.ok, true)

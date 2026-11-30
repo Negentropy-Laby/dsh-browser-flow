@@ -31,7 +31,7 @@ export interface TaskProposalAccepted extends ProposalSpec {
   proposalId: string
   expiresAt: string
   status: 'awaiting_user_confirmation'
-  nextAction:'await_review'
+  nextAction:'await_review'|'check_creation'
 }
 
 const RESULT_RETENTION_MS = 120_000
@@ -294,7 +294,7 @@ export class TaskProposalStore {
       proposalId: entry.proposalId,
       ...storedSpec(entry),
       expiresAt: new Date(entry.displayExpiresAt).toISOString(),
-      status: 'awaiting_user_confirmation',nextAction:'await_review',
+      status: 'awaiting_user_confirmation',nextAction:entry.state==='confirming'?'check_creation':'await_review',
     }
   }
 
